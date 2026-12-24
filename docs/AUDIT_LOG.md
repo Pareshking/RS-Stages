@@ -27,3 +27,16 @@
 - **Class:** Testing gap
 - **Finding:** Repository CI is configured, but tests are not considered passed until GitHub produces actual execution evidence.
 - **Resolution:** Maintain explicit unverified status until workflow execution is observed.
+
+## 2026-12-24 — Audit blocked by a recent listing
+
+### Finding 6 — Padded history failed the independent reconciliation
+- **Class:** Audit defect (published values were not affected)
+- **Finding:** TRIVENIPT's empty pre-listing rows made the independent pivot NaN while production returned the correct high, and made both volume ratios NaN, which compared as unequal. Either one stopped publication for the whole universe.
+- **Resolution:** The independent pivot skips empty rows; pivot and volume-ratio comparisons treat NaN on both sides as agreement. NaN on one side still fails.
+- **Validation:** `tests/test_audit_new_listing.py` runs the complete audit over listings 1 to 340 sessions old.
+
+### Finding 7 — The watchdog could not dispatch a recovery run
+- **Class:** Operations
+- **Finding:** `gh workflow run` ran without a checkout or `--repo` and exited with "not a git repository".
+- **Resolution:** The repository is named explicitly.

@@ -236,11 +236,18 @@ def independent_volume_dryup(volume: pd.Series, decision: pd.Timestamp) -> float
 
 
 def independent_pivot(high: pd.Series, decision: pd.Timestamp) -> float:
-    """v2.2 §10.6 — the base high, by max over an explicit list."""
+    """v2.2 §10.6 — the base high, by max over an explicit list.
+
+    The bulk download pads a new listing with empty rows back to the start of
+    the batch calendar. Those are skipped, as production does: Python's ``max``
+    returns NaN whenever the first element is NaN, which failed the whole audit
+    over a single recent listing. The window is still 50 rows, not 50 values.
+    """
     values = [float(v) for stamp, v in high.sort_index().items() if stamp <= decision]
     if len(values) < 50:
         raise ValueError("insufficient history")
-    return max(values[-50:])
+    observed = [v for v in values[-50:] if not np.isnan(v)]
+    return max(observed) if observed else float("nan")
 
 
 def independent_volume_ratio(volume: pd.Series, decision: pd.Timestamp) -> float:
@@ -466,7 +473,7 @@ def main() -> None:
         try:
             expected = independent_pivot(high, t)
             checked_pivot += 1
-            if not np.isclose(result.loc[symbol, "VCP_Pivot"], expected, rtol=0, atol=1e-9):
+            if not np.isclose(result.loc[symbol, "VCP_Pivot"], expected, rtol=0, atol=1e-9, equal_nan=True):
                 failures.append(f"{symbol}: VCP_Pivot mismatch")
         except (ValueError, KeyError):
             pass
@@ -491,7 +498,7 @@ def main() -> None:
         try:
             expected = independent_volume_ratio(volume, t)
             checked_volume += 1
-            if not np.isclose(result.loc[symbol, "Volume_Ratio"], expected, rtol=0, atol=1e-12): failures.append(f"{symbol}: volume ratio mismatch")
+            if not np.isclose(result.loc[symbol, "Volume_Ratio"], expected, rtol=0, atol=1e-12, equal_nan=True): failures.append(f"{symbol}: volume ratio mismatch")
         except ValueError:
             pass
 
