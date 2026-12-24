@@ -681,3 +681,16 @@ rather than a silent divergence.
 Tests: 367 passing, 1 new, asserting both that the literal "hours ago"
 pattern is absent and that the anchor time is read from the audit
 workflow's own cron rather than hardcoded a second time.
+
+### D-2.2.15 — A half-delivered session no longer splits the ranking
+
+Amends D-2.2.8, which disclosed a split universe but still ranked it. The split
+was routine rather than rare: 297, 338 and 383 symbols lagged on the October
+2026 runs, so nearly half the RS percentiles compared different days.
+
+D-2.2.8 rejected waiting for unanimity because one thin name could delay the
+rest. This rule does not wait. If more than 2% of symbols (the existing
+`MAX_UNIVERSE_LOSS_PCT` guard, an engineering choice) lack the newest session,
+every symbol is cut back to the session before it, and never further. The cost
+is explicit: on such a day the published snapshot is one session older. The
+disclosure from D-2.2.8 remains for the stragglers.

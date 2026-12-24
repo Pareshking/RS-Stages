@@ -42,6 +42,10 @@ No implementation may silently invent a missing mathematical definition. If the 
 - Decisions are pre-market for the upcoming NSE session.
 - For decision session D, only information through the latest completed NSE session T may be used.
 - No upcoming/incomplete-session data may enter calculations.
+- When more than 2% of symbols lack the newest session, the whole universe is
+  evaluated at the session before it, so RS ranks compare the same day. The step
+  back is one session at most; symbols further behind keep their own date and
+  are disclosed (D-2.2.15).
 - Missing history produces explicit insufficiency; never fabricated values.
 
 ## 4. Relative Strength

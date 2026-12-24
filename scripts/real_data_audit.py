@@ -77,6 +77,43 @@ def enforce_universe_coverage(missing: int, total: int) -> None:
 
 
 
+def align_to_common_session(
+    snapshots: dict, histories: dict
+) -> tuple[dict, list[tuple[str, str]]]:
+    """Rank the universe on one session when the newest is only partly delivered.
+
+    The provider posts closes asynchronously, so a run can find half the universe
+    a session ahead of the rest, and RS_Score would then compare different days.
+    When the newest session is missing for more than the universe-loss tolerance,
+    every symbol is cut back to the session before it.
+
+    It steps back one session at most. Suspended or thin symbols further behind
+    therefore cannot hold everyone else back; they keep their own date and stay
+    disclosed by the UI (D-2.2.8).
+    """
+    if not snapshots:
+        return snapshots, []
+    latest = pd.Series({s: snap.latest_completed_session for s, snap in snapshots.items()})
+    newest = latest.max()
+    behind_pct = float((latest < newest).mean() * 100)
+    if behind_pct <= MAX_UNIVERSE_LOSS_PCT:
+        return snapshots, []
+
+    earlier = [
+        snap.data.index[(snap.data.index < newest) & snap.data["Close"].notna()]
+        for snap in snapshots.values()
+    ]
+    sessions = [index.max() for index in earlier if len(index)]
+    if not sessions:
+        return snapshots, []
+    common = max(sessions)
+    print(
+        f"Newest session {newest.date()} missing for {behind_pct:.1f}% of symbols; "
+        f"ranking the universe on {common.date()} instead"
+    )
+    return build_universe_snapshots(snapshots, histories, common + pd.Timedelta(days=1))
+
+
 def independent_calendar_asof(index: pd.DatetimeIndex, target: pd.Timestamp) -> pd.Timestamp:
     idx = pd.DatetimeIndex(index).sort_values().unique()
     pos = idx.searchsorted(pd.Timestamp(target), side="right") - 1
@@ -236,11 +273,18 @@ def independent_volume_dryup(volume: pd.Series, decision: pd.Timestamp) -> float
 
 
 def independent_pivot(high: pd.Series, decision: pd.Timestamp) -> float:
-    """v2.2 §10.6 — the base high, by max over an explicit list."""
+    """v2.2 §10.6 — the base high, by max over an explicit list.
+
+    The bulk download pads a new listing with empty rows back to the start of
+    the batch calendar. Those are skipped, as production does: Python's ``max``
+    returns NaN whenever the first element is NaN, which failed the whole audit
+    over a single recent listing. The window is still 50 rows, not 50 values.
+    """
     values = [float(v) for stamp, v in high.sort_index().items() if stamp <= decision]
     if len(values) < 50:
         raise ValueError("insufficient history")
-    return max(values[-50:])
+    observed = [v for v in values[-50:] if not np.isnan(v)]
+    return max(observed) if observed else float("nan")
 
 
 def independent_volume_ratio(volume: pd.Series, decision: pd.Timestamp) -> float:
@@ -340,6 +384,8 @@ def main() -> None:
     snapshots, unavailable = build_universe_snapshots(
         universe["Symbol"], histories, decision
     )
+    snapshots, too_new = align_to_common_session(snapshots, histories)
+    unavailable += too_new
 
     if unavailable:
         print(f"\nExcluded {len(unavailable)} of {len(universe)} symbols:")
@@ -466,7 +512,7 @@ def main() -> None:
         try:
             expected = independent_pivot(high, t)
             checked_pivot += 1
-            if not np.isclose(result.loc[symbol, "VCP_Pivot"], expected, rtol=0, atol=1e-9):
+            if not np.isclose(result.loc[symbol, "VCP_Pivot"], expected, rtol=0, atol=1e-9, equal_nan=True):
                 failures.append(f"{symbol}: VCP_Pivot mismatch")
         except (ValueError, KeyError):
             pass
@@ -491,7 +537,7 @@ def main() -> None:
         try:
             expected = independent_volume_ratio(volume, t)
             checked_volume += 1
-            if not np.isclose(result.loc[symbol, "Volume_Ratio"], expected, rtol=0, atol=1e-12): failures.append(f"{symbol}: volume ratio mismatch")
+            if not np.isclose(result.loc[symbol, "Volume_Ratio"], expected, rtol=0, atol=1e-12, equal_nan=True): failures.append(f"{symbol}: volume ratio mismatch")
         except ValueError:
             pass
 

@@ -93,6 +93,13 @@ def test_the_watchdog_targets_the_real_audit_workflow_file():
     assert "real_data_audit.yml" in text
 
 
+def test_the_dispatch_names_its_repository_because_the_job_has_no_checkout():
+    """Without a checkout, `gh workflow run` dies with "not a git repository"."""
+    text = WATCHDOG.read_text()
+    command = next(line for line in text.splitlines() if "gh workflow run" in line)
+    assert "actions/checkout" in text or "--repo" in command
+
+
 def test_the_freshness_check_uses_published_artifact_date_not_a_rolling_window():
     """The watchdog validates the actual published price artifact rather than
     inferring freshness from whether some workflow happened to run recently."""

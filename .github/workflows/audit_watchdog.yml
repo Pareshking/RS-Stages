@@ -44,7 +44,8 @@ jobs:
         run: |
           set -euo pipefail
           echo "data-latest/price_panel.npz is stale; dispatching a fresh audit."
-          gh workflow run real_data_audit.yml --ref main
+          # No checkout in this job, so gh cannot infer the repository from git.
+          gh workflow run real_data_audit.yml --repo "${{ github.repository }}" --ref main
           echo "Fresh audit dispatched."
 
       - name: Confirm workflow dispatch is supported by the repository token
