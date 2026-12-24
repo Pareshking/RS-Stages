@@ -77,6 +77,43 @@ def enforce_universe_coverage(missing: int, total: int) -> None:
 
 
 
+def align_to_common_session(
+    snapshots: dict, histories: dict
+) -> tuple[dict, list[tuple[str, str]]]:
+    """Rank the universe on one session when the newest is only partly delivered.
+
+    The provider posts closes asynchronously, so a run can find half the universe
+    a session ahead of the rest, and RS_Score would then compare different days.
+    When the newest session is missing for more than the universe-loss tolerance,
+    every symbol is cut back to the session before it.
+
+    It steps back one session at most. Suspended or thin symbols further behind
+    therefore cannot hold everyone else back; they keep their own date and stay
+    disclosed by the UI (D-2.2.8).
+    """
+    if not snapshots:
+        return snapshots, []
+    latest = pd.Series({s: snap.latest_completed_session for s, snap in snapshots.items()})
+    newest = latest.max()
+    behind_pct = float((latest < newest).mean() * 100)
+    if behind_pct <= MAX_UNIVERSE_LOSS_PCT:
+        return snapshots, []
+
+    earlier = [
+        snap.data.index[(snap.data.index < newest) & snap.data["Close"].notna()]
+        for snap in snapshots.values()
+    ]
+    sessions = [index.max() for index in earlier if len(index)]
+    if not sessions:
+        return snapshots, []
+    common = max(sessions)
+    print(
+        f"Newest session {newest.date()} missing for {behind_pct:.1f}% of symbols; "
+        f"ranking the universe on {common.date()} instead"
+    )
+    return build_universe_snapshots(snapshots, histories, common + pd.Timedelta(days=1))
+
+
 def independent_calendar_asof(index: pd.DatetimeIndex, target: pd.Timestamp) -> pd.Timestamp:
     idx = pd.DatetimeIndex(index).sort_values().unique()
     pos = idx.searchsorted(pd.Timestamp(target), side="right") - 1
@@ -347,6 +384,8 @@ def main() -> None:
     snapshots, unavailable = build_universe_snapshots(
         universe["Symbol"], histories, decision
     )
+    snapshots, too_new = align_to_common_session(snapshots, histories)
+    unavailable += too_new
 
     if unavailable:
         print(f"\nExcluded {len(unavailable)} of {len(universe)} symbols:")
