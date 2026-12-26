@@ -39,3 +39,15 @@ doubled in 252 sessions, how many gave each signal at the start.
 
 ## The owner's target
 20% or more in every year and 10 points over the index in up years: counted, year by year, for every rule that is told.
+
+## Follow-up, written after the results above and before its own (26 Dec 2026)
+The five accounts failed. But the unsearched book signal, as an event, led the list over 252 sessions on all three histories (8, 18, 13%),
+about what momentum entries did. The account sold after 111 sessions on average and was 40% invested. **This idea came from the results, so
+nothing here can be called proven; it can only survive or die.**
+- Main rule: the book's entry unchanged, **held 252 sessions**, no other exit. 20 places. Idle places in cash; also told with them in the list.
+- Told beside it: also sold under the base's low; also sold 25% or 35% under the high since purchase.
+- Robust only if most of the 18 neighbouring bases (15, 26, 40 weeks; 25, 35, 45% deep; 4, 8% flat) beat the list on 2010-2017, on 2018-2026, on
+  1999-2009 and on the Total Market; and if removing one confirmation at a time does not turn it negative.
+- Against 100 random books: any stock above its line outside the top 20, same hold.
+- Survives if it beats the list and the middle random book on all four, and half in it with half in momentum has a smaller fall and a better Sharpe
+  than momentum alone on all four.
