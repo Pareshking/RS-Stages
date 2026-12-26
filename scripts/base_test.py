@@ -2,6 +2,10 @@
 
     python scripts/base_test.py PARESH_REPO PRICE_DIR OUT_DIR search FAMILY      # Nifty 500, every setting of one family (A-E)
     python scripts/base_test.py PARESH_REPO PRICE_DIR OUT_DIR judge LIST         # finalists and models on one list
+    python scripts/base_test.py PARESH_REPO EARLY_DIR OUT_DIR early nifty_500  # the finalists once on 1998-2009 (nse_early_full.parquet)
+
+    python scripts/base_test.py PARESH_REPO PRICE_DIR OUT_DIR places LIST        # returns after each momentum place
+Families F-I are round 2: docs/research/BASE_TEST_PLAN_2_2026-12-26.md; `judge2` and `early2` judge them.
 
 Read-only research; the app does not import it.
 """
@@ -24,17 +28,26 @@ FAMILIES = {
     "C": {"L": (120, 250), "squeeze": (.20, .33), "near": (.10, .20)},
     "D": {"months": (1, 3), "top": (.80, .90), "before": (.50, .65)},
     "E": {"within": (20, 60)},
+    "F": {"N": (21, 63), "V": (2, 3), "J": (.05, .08), "flat": (0, 1)},
+    "G": {"M": (1, 3, 6), "top": (.67, .80), "near": (.10, .20)},
+    "H": {"A": (21, 41), "B": (60, 90), "R": (0, 60)},
+    "I": {"top": (.90,)},
 }
+ROUNDS = {"": "ABCDE", "2": "FGHI"}
 
 
 class Bench:
     """The list, its fields, the momentum places and the accounts."""
 
     def __init__(self, repo, prices, key):
-        self.key = key
+        self.key, self.repo = key, repo
         self.sl, self.lab = st.load_lab(repo, prices, key)
         lab = self.lab
         self.high, self.low, self.volume = st.adjusted_bars(lab, prices)
+        self.finish()
+
+    def finish(self):
+        lab = self.lab
         self.g = st.signals(lab, self.high, self.low, self.volume)
         self.px = lab.px
         self.month = self.sl.review_rows(lab)
@@ -90,14 +103,92 @@ class Bench:
             now = self.rank(f"r{p['months']}", lab.ret(21 * p["months"]))
             before = self.rank("before", lab.ago(63) / lab.ago(252) - 1)
             return (now >= p["top"]) & (before <= p["before"])
+        if family == "F":
+            jump, base = self.jump(p["V"], p["N"])
+            return (jump >= p["J"]) & (px >= base) & (~(np.abs(self.before_jump) >= .20) if p["flat"] else True)
+        if family == "G":
+            return (self.sector_rank(p["M"]) >= p["top"]) & (px >= (1 - p["near"]) * self.roll(px, 120, "max")) & (px > g["ma30"])
+        if family == "H":
+            now = self.places()
+            gain = np.minimum(self.shift(now, 63), 600) - np.minimum(now, 600)
+            better = gain >= p["R"] if p["R"] else True
+            return (now >= p["A"]) & (now <= p["B"]) & better & ~self.owned()
+        if family == "I":
+            return self.rank("all", self.signs()) >= p["top"]
         fast, slow = lab.sma(50), lab.sma(200)
         up = fast > slow
         return up & self.recent(up & ~(self.shift(up.astype(float), 1) > 0), p["within"]) & (px > fast) & (px > slow)
 
+    def excess(self, n):
+        r = np.where(self.live, self.lab.ret(n), np.nan)
+        return self.lab.ret(n) - np.nanmean(np.where(self.live, r, np.nan), 1)[:, None]
+
+    def jump(self, loud, n):
+        """The largest 3-session rise over the list's, around a day of `loud` times normal volume, within n sessions, and
+        the price that keeps half of it. The day counts only once its next session has closed."""
+        px, three = self.px, self.shift(self.excess(3), 0)
+        day = np.nan_to_num(self.g["ratio"]) >= loud
+        size = np.where(self.shift(day.astype(float), 1) > 0, three, np.nan)        # known on the session after the loud day
+        size[np.nan_to_num(three) <= 0] = np.nan
+        best, floor, before = (np.full(px.shape, np.nan) for _ in range(3))
+        start, prior = self.shift(px, 3), self.shift(px, 3) / self.shift(px, 123) - 1
+        for lag in range(n - 1, -1, -1):
+            s = self.shift(size, lag) if lag else size
+            new = np.isfinite(s) & ~(s < best)
+            best = np.where(new, s, best)
+            half = start * (1 + size / 2)
+            floor = np.where(new, self.shift(half, lag) if lag else half, floor)
+            before = np.where(new, self.shift(prior, lag) if lag else prior, before)
+        self.before_jump = before
+        return best, floor
+
+    def sectors(self):
+        return pd.read_csv(f"{self.repo}/data/reference/nse_classification.csv").set_index("Symbol").Sector.to_dict() | {
+            k: v for k, v in pd.read_csv(f"{self.repo}/data/reference/historical_industries.csv").set_index("NSE_SYMBOL").SECTOR.items()}
+
+    def sector_rank(self, months):
+        names = self.sectors()
+        code, groups = pd.factorize(pd.Series([names.get(c) for c in self.lab.cols]))
+        r = self.lab.ret(21 * months)
+        use = self.live & np.isfinite(r) & (code >= 0)
+        one = np.eye(len(groups))[np.maximum(code, 0)] * (code >= 0)[:, None]
+        count = use.astype(float) @ one
+        mean = np.where(count >= 5, (np.where(use, r, 0) @ one) / np.maximum(count, 1), np.nan)
+        return np.where(code >= 0, pd.DataFrame(mean).rank(axis=1, pct=True).to_numpy()[:, np.maximum(code, 0)], np.nan)
+
+    def places(self):
+        if "places" not in self.memo:
+            self.memo["places"] = np.vstack([self.place(i) if i >= self.lab.start - 70 else np.full(self.px.shape[1], 9999)
+                                             for i in range(len(self.px))]).astype(float)
+        return self.memo["places"]
+
+    def owned(self):
+        """Held by the momentum book at that close, or bought at the next."""
+        if "owned" not in self.memo:
+            lab, out = self.lab, np.zeros(self.px.shape, bool)
+            lab.run(self.sl.momentum_rule(lab, keep=90, exit_ema=200), self.month, n=20, cap=.15)
+            for j, a, z, _ in lab.log:
+                out[a - 1:z - 1, j] = True
+            closed = {(j, a) for j, a, _, _ in lab.log}
+            for a, names in lab.bought.items():
+                for j in names:
+                    if (j, a) not in closed:
+                        out[a - 1:, j] = True
+            self.memo["owned"] = out
+        return self.memo["owned"]
+
+    def signs(self):
+        lab, px = self.lab, self.px
+        jump, _ = self.jump(2, 63)
+        parts = [np.nan_to_num(jump), self.rank("r3", lab.ret(63)) - self.rank("r12", lab.ret(252)), -lab.vol(20) / lab.vol(120),
+                 px / self.roll(px, 60, "max"), np.nan_to_num(self.sector_rank(3), nan=.5),
+                 self.roll(self.volume, 20, "mean") / self.roll(self.volume, 120, "mean")]
+        return sum(self.rank(f"sign{n}", x) for n, x in enumerate(parts))
+
     @staticmethod
     def shift(x, n):
         out = np.full(x.shape, np.nan)
-        out[n:] = x[:-n]
+        out[n:] = x[:len(x) - n]
         return out
 
     def order(self, name):
@@ -135,6 +226,49 @@ class Bench:
                             max_hold=126 if exit_ == "X4" else None, **k)
 
 
+class Early(Bench):
+    """The Nifty 500 of 1998-2009 from Paresh's nse_early_full.parquet, a column a company."""
+
+    def __init__(self, repo, prices):
+        sys.path[:0] = [repo, f"{repo}/scripts", f"{repo}/scripts/research"]
+        import strategy_lab as sl
+        from src.engine import early_history as eh
+        from src.engine import index_universe as iu
+        from src.engine.backtester import _index_mask
+
+        self.key, self.repo, self.sl = "early", repo, sl
+        p = pd.read_parquet(f"{prices}/nse_early_full.parquet")
+        p["date"] = pd.to_datetime(p.date)
+        p = p.sort_values("volume").drop_duplicates(["date", "company"], keep="last")
+        k = p.adj_close / p.close
+        p["h"], p["l"], p["v"] = p.high * k, p.low * k, p.value / p.adj_close
+        wide = {c: p.pivot(index="date", columns="company", values=c).astype(float) for c in ("adj_close", "h", "l", "v", "value")}
+        lab = self.lab = object.__new__(sl.Lab)
+        c = lab.close = wide["adj_close"]
+        lab.dates, lab.cols, lab._memo = pd.DatetimeIndex(c.index), c.columns, {}
+        lab.start = int(lab.dates.searchsorted(pd.Timestamp("1999-01-01")))
+        hist = eh.join_membership("nifty_500", iu.index_history("nifty_500"), eh.lists())
+        memo, m = {}, np.zeros(c.shape, bool)
+        for i in range(lab.start - 5, len(c)):
+            who = _index_mask(hist, c.columns, c.index[i], memo)
+            if who is not None:
+                m[i] = who.to_numpy(bool)
+        lab.member, lab.px, lab.fresh = m, c.ffill().to_numpy(), c.notna().to_numpy()
+        at = pd.DataFrame(np.where(lab.fresh, np.arange(len(c))[:, None], np.nan)).ffill().fillna(-1).to_numpy()
+        lab.silent = np.arange(len(c))[:, None] - at
+        lab.logret, lab.value = np.log(pd.DataFrame(lab.px)).diff().to_numpy(), wide["value"]
+        per = c.index.to_period("M")
+        lab.month_last = np.flatnonzero(np.r_[per[1:] != per[:-1], False])
+        self.high = np.fmax(wide["h"].to_numpy(), lab.px)
+        self.low = np.fmin(wide["l"].to_numpy(), lab.px)
+        self.volume = wide["v"].to_numpy()
+        self.names = p.dropna(subset=["sector"]).drop_duplicates("company", keep="last").set_index("company").sector.to_dict()
+        self.finish()
+
+    def sectors(self):
+        return self.names
+
+
 def sharpe(e):
     r = e.pct_change().dropna()
     return float(r.mean() / r.std() * 252 ** .5)
@@ -157,7 +291,10 @@ def search(b, family, out):
         p = dict(zip(FAMILIES[family], combo))
         buy = b.entry(family, p)
         for order, review, exit_ in itertools.product(*OPTIONS.values()):
-            e, x = b.account(b.rule(buy, b.order(order), exit_), review, exit_)
+            score = b.signs() if family == "I" else b.order(order)
+            if family == "I" and order == "tight":
+                continue
+            e, x = b.account(b.rule(buy, score, exit_, 20 if family == "H" else 90), review, exit_)
             row = dict(zip(keys, (*combo, order, review, exit_)))
             for name, a, z in (("2010-17", "2010-01-01", "2017-12-31"), ("2018-26", "2018-01-01", "2026-12-31")):
                 s, m = span(e, a, z), span(bench, a, z)
@@ -252,59 +389,88 @@ def graduation(b, log, horizon=126):
             "rise before %": 100 * np.median([x[1] for x in got]) if got else np.nan}
 
 
-def judge(b, out):
+def judge(b, out, batch=""):
     lab, sl = b.lab, b.sl
     bench = st.equal_weight(lab)
     book, _ = lab.run(sl.momentum_rule(lab, keep=90, exit_ema=200), b.month, n=20, cap=.15)
-    since = "2018-01-01" if b.key == "nifty_500" else "2021-11-01"
+    since = {"nifty_500": "2018-01-01", "early": "1999-01-01"}.get(b.key, "2021-11-01")
     cand = {}
-    for fam in FAMILIES:
+    for fam in ROUNDS[batch]:
         c = choose(out, fam)
         p = {k: c[k] for k in FAMILIES[fam]}
-        p = {k: int(v) if k in ("L", "W", "months", "within") else float(v) for k, v in p.items()}
-        cand[f"{fam} {p}"] = (b.entry(fam, p), b.order(c["order"]), c["review"], c["exit"])
-    if b.key == "nifty_500":
+        p = {k: int(v) if k in ("L", "W", "months", "within", "N", "M", "A", "B", "R") else float(v) for k, v in p.items()}
+        cand[f"{fam} {p}"] = (b.entry(fam, p), b.signs() if fam == "I" else b.order(c["order"]), c["review"], c["exit"])
+    if b.key == "nifty_500" and not batch:
         above = b.px > b.g["ma30"]
         for name, s in model_scores(b).items():
             cand[f"Model {name}"] = (above, s, "month", "X1")
     chance, rows, curves = {}, {}, {"E": bench, "Momentum": book}
     yes = np.ones(b.px.shape, bool)
     for name, (buy, score, review, exit_) in cand.items():
-        e, x = b.account(b.rule(buy, score, exit_), review, exit_)
+        outside = 20 if name[0] == "H" else 90
+        band = yes if outside == 90 else (b.places() <= 90) & ~b.owned()
+        e, x = b.account(b.rule(buy, score, exit_, outside), review, exit_)
         log = list(lab.log)
         curves[name] = e
-        if (review, exit_) not in chance:
+        if (review, exit_, outside) not in chance:
             draws = []
             for seed in range(100):
                 rnd = np.random.default_rng(seed).random(b.px.shape)
-                draws.append(sl.cagr(span(b.account(b.rule(yes, rnd, exit_), review, exit_)[0], since, "2026-12-31")) * 100)
-            chance[review, exit_] = np.array(draws)
+                draws.append(sl.cagr(span(b.account(b.rule(band, rnd, exit_, outside), review, exit_)[0], since, "2026-12-31")) * 100)
+            chance[review, exit_, outside] = np.array(draws)
         s, m, k = (span(v, since, "2026-12-31") for v in (e, bench, book))
         d = (st.monthly(s) - st.monthly(m)).dropna().to_numpy()
         both = (.5 * s.pct_change() + .5 * k.pct_change()).fillna(0).add(1).cumprod()      # put back to half and half daily
-        rc = chance[review, exit_]
+        rc = chance[review, exit_, outside]
         rows[name] = {"order": "" if name[0] == "M" else choose(out, name[0])["order"], "review": review, "exit": exit_,
                       "a year": sl.cagr(s) * 100, "list": sl.cagr(m) * 100, "t": st.newey_west_t(d, 3), "fall": fall(s), "sharpe": sharpe(s),
                       "random 50": np.median(rc), "random 95": np.percentile(rc, 95), "beats random %": (rc < sl.cagr(s) * 100).mean() * 100,
                       "momentum": sl.cagr(k) * 100, "momentum fall": fall(k), "momentum sharpe": sharpe(k),
                       "half a year": sl.cagr(both) * 100, "half fall": fall(both), "half sharpe": sharpe(both),
                       "corr": st.monthly(s).corr(st.monthly(k)), "trades": x["trades"], "won": x["win"] * 100, "hold": x["hold"],
-                      "invested": x["invested"] * 100, "whole a year": sl.cagr(e) * 100} | graduation(b, log)
+                      "invested": x["invested"] * 100, "whole a year": sl.cagr(e) * 100,
+                      "at 0.5% a side": sl.cagr(span(b.account(b.rule(buy, score, exit_, outside), review, exit_, cost=.005)[0], since, "2026-12-31")) * 100} | graduation(b, log)
     rng = np.random.default_rng(0)
     pool = [(int(rng.choice(np.flatnonzero(b.live[i] & (b.place(i) > 90) & (b.px[i] > b.e200[i])))), i + 1, 0, 0)
             for i in np.repeat(b.month[(b.month >= lab.start) & (b.month < len(b.px) - 130)], 5)
             if (b.live[i] & (b.place(i) > 90) & (b.px[i] > b.e200[i])).any()]
     rows["Pool at random"] = graduation(b, pool)
-    pd.DataFrame(rows).T.to_csv(out / f"judge_{b.key}.csv")
-    pd.DataFrame(curves).to_csv(out / f"judge_{b.key}_curves.csv")
+    pd.DataFrame(rows).T.to_csv(out / f"judge{batch}_{b.key}.csv")
+    pd.DataFrame(curves).to_csv(out / f"judge{batch}_{b.key}_curves.csv")
+
+
+def places(b, out):
+    """Description only: the return after each momentum place, over the equal-weighted list."""
+    rows, jump = [], b.jump(2, 63)[0]
+    bands = {"1-20": (1, 20), "21-40": (21, 40), "41-90": (41, 90), "91-150": (91, 150), "151+": (151, 9998), "not near high": (9999, 9999)}
+    for h in (21, 63, 126):
+        at = np.arange(b.lab.start, len(b.px) - h - 1, 21)
+        fwd = b.px[at + 1 + h] / b.px[at + 1] - 1
+        base = b.live[at] & np.isfinite(fwd)
+        mean = np.nanmean(np.where(base, fwd, np.nan), 1)
+        place, up, first = b.places()[at], b.px[at] > b.e200[at], b.lab.dates[at] < "2018-01-01"
+        for (name, (a, z)), kind in itertools.product(bands.items(), ("all", "above 200-day", "above 200-day, jump 8%+")):
+            m = base & (place >= a) & (place <= z)
+            m = m if kind == "all" else m & up & ((np.nan_to_num(jump[at]) >= .08) | (kind == "above 200-day"))
+            n = m.sum(1)
+            ex = np.where(n > 0, np.where(m, fwd, 0).sum(1) / np.maximum(n, 1), np.nan) - mean
+            rows.append({"place": name, "which": kind, "sessions": h, "stocks": n.mean(), "excess %": np.nanmean(ex) * 100,
+                         "t": st.newey_west_t(ex, h // 21), "2010-17 %": np.nanmean(ex[first]) * 100 if first.any() else np.nan,
+                         "2018-26 %": np.nanmean(ex[~first]) * 100 if (~first).any() else np.nan})
+    pd.DataFrame(rows).round(2).to_csv(out / f"places_{b.key}.csv", index=False)
 
 
 def main():
     repo, prices, out, what, which = sys.argv[1:6]
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    b = Bench(repo, prices, "nifty_500" if what == "search" else which)
-    search(b, which, out) if what == "search" else judge(b, out)
+    b = Early(repo, prices) if what.startswith("early") else Bench(repo, prices, "nifty_500" if what == "search" else which)
+    if what == "search":
+        search(b, which, out)
+    elif what == "places":
+        places(b, out)
+    else:
+        judge(b, out, "2" if what.endswith("2") else "")
 
 
 if __name__ == "__main__":
