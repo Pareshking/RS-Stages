@@ -88,7 +88,7 @@ class Weekly:
             deep_then = np.where(new, lag(depth, ago), deep_then)
         return out, deep_then
 
-    def rule(self, buy, score, exit_):
+    def rule(self, buy, score, exit_, outside=20):
         b, at = self.b, {int(r): n for n, r in enumerate(self.rows)}
 
         def signal(i, held):
@@ -100,7 +100,7 @@ class Weekly:
                 for j in held:
                     start = max(t for t, names in b.lab.bought.items() if j in names)
                     stay[j] &= b.px[i, j] >= .75 * b.px[start:i + 1, j].max()
-            ok = b.live[i] & buy[n] & (b.place(i) > 20) & np.isfinite(score[n])
+            ok = b.live[i] & buy[n] & (b.place(i) > outside) & np.isfinite(score[n])
             order = np.argsort(-np.where(ok, score[n], -np.inf), kind="stable")[:ok.sum()]
             return {j for j in held if stay[j]}, [int(j) for j in order]
         return signal

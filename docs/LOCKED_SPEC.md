@@ -665,6 +665,13 @@ scoring 5 still carries the Stage 1 action. This mirrors the standing of the
 Signal Card bands in §12: presentation vocabulary over published numbers, never
 a new decision rule smuggled in through a score.
 
+## 11.2 Next in line
+
+RS-Stages' own ranking, not from a source book. Eligible: `RS_Blend` finite and `Pct_From_52W_High >= -20`.
+`RS_Place` is the rank of `RS_Blend` among them, highest first, counted before any UI filter. Listed: places
+21 to 90 with `Close > MA_30W`, best place first. A UI list only: it is not in the snapshot, and no Stage, RS or
+Action rule reads it. Evidence and limits: `docs/research/EARLY_ENTRY_RESULTS_2026-12-26.md`.
+
 ## 12. Action transparency
 
 Every Action shown to a user must expose:

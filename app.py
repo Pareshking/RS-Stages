@@ -22,7 +22,7 @@ from rs_stages.market import breadth_snapshot, industry_leadership
 from rs_stages.movers import rs_movers, transitions
 from rs_stages.quant import ma_10w_series, ma_30w_series
 from rs_stages import signal_card
-from rs_stages.screener import TREND_HEALTH_CONDITIONS, TREND_TEMPLATE_CONDITIONS
+from rs_stages.screener import TREND_HEALTH_CONDITIONS, TREND_TEMPLATE_CONDITIONS, next_in_line
 from rs_stages.ui import charts
 from rs_stages.ui import components as ui
 from rs_stages.ui import dispatch
@@ -1631,7 +1631,7 @@ def page_setups() -> None:
     groups = st.segmented_control(
         "Setup",
         ["Trend template", "RS leading price", "Contracting base", "Stage 1 ready",
-         "Stacked (2+)", "All"],
+         "Next in line", "Stacked (2+)", "All"],
         default="Trend template",
         key="setups_group",
     )
@@ -1672,6 +1672,18 @@ def page_setups() -> None:
             "10-week line has been reclaimed.",
             lambda f: f[pd.to_numeric(f["Stage1_Readiness"], errors="coerce") >= 4],
         ),
+        "Next in line": (
+            "The 21st to 90th strongest stocks by RS, counted among those within 20% of their "
+            "52-week high, and above their 30-week line. Unlike the other sections, these stocks "
+            "have already moved. The top 20 are left out because a momentum book usually holds "
+            "stocks like them; check for overlap with yours. The tested rule: check once a week, "
+            "fill 20 equal places from the top of this list, sell on a weekly close below the "
+            "30-week line. On the Nifty 500 it made 21.9% a year from 2010 to 2026 before tax, "
+            "against 10.9% for all members held equally. It fell 36% at its worst, lost 17% in "
+            "2025, and moves closely with a momentum book. The rule was found by searching, so "
+            "expect less than the test shows.",
+            lambda f: f,
+        ),
         "Stacked (2+)": (
             "Names satisfying two or more of the four conditions at once. The sections above "
             "are the same move seen at different distances — earliest and least certain "
@@ -1686,6 +1698,10 @@ def page_setups() -> None:
     }
     label = groups if groups in explain else "Trend template"
     description, predicate = explain[label]
+    in_line = label == "Next in line"
+    columns = ui.NEXT_COLUMNS if in_line else ui.SETUP_COLUMNS
+    if in_line:
+        view = next_in_line(view)      # places are counted before the filters below
 
     if liquid_only and "Liquid_UI_Filter" in view.columns:
         view = view[view["Liquid_UI_Filter"].fillna(False).astype(bool)]
@@ -1694,6 +1710,8 @@ def page_setups() -> None:
     view = predicate(view)
 
     column, ascending = SETUP_SORTS[sort_label]
+    if in_line and sort_label == next(iter(SETUP_SORTS)):
+        sort_label, column, ascending = "RS place", "RS_Place", True
     if column in view.columns:
         sortable = view[pd.to_numeric(view[column], errors="coerce").notna()]
         unsortable = view[pd.to_numeric(view[column], errors="coerce").isna()]
@@ -1721,14 +1739,14 @@ def page_setups() -> None:
     )
     write(
         ui.screener_table(
-            view.head(PAGE_SIZE), cached_sparklines(), columns=ui.SETUP_COLUMNS
+            view.head(PAGE_SIZE), cached_sparklines(), columns=columns
         )
     )
     if len(view) > PAGE_SIZE:
         with st.expander(f"The remaining {len(view) - PAGE_SIZE:,}"):
             write(
                 ui.screener_table(
-                    view.iloc[PAGE_SIZE:], cached_sparklines(), columns=ui.SETUP_COLUMNS
+                    view.iloc[PAGE_SIZE:], cached_sparklines(), columns=columns
                 )
             )
 

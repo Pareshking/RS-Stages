@@ -431,3 +431,25 @@ def analyze_universe_with_trend(
         if trend is not None:
             trends[str(symbol)] = trend
     return _finalize(pd.DataFrame(rows).set_index("Symbol")), trends
+
+
+#: §11.2 — Next in line: the RS places just behind the leaders.
+NEXT_IN_LINE_PLACES = (21, 90)
+NEXT_IN_LINE_MAX_BELOW_HIGH_PCT = 20.0
+
+
+def next_in_line(frame: pd.DataFrame) -> pd.DataFrame:
+    """Stocks placed 21 to 90 by RS among those within 20% of their 52-week high.
+
+    Places are counted over the whole frame, so filter after calling this, never
+    before. Rows not above the 30-week line keep their place but are left out.
+    Adds ``RS_Place`` and returns the best place first. Ranking only: no Stage,
+    RS or Action rule reads it.
+    """
+    blend = pd.to_numeric(frame["RS_Blend"], errors="coerce")
+    below_high = pd.to_numeric(frame["Pct_From_52W_High"], errors="coerce")
+    near = blend.notna() & (below_high >= -NEXT_IN_LINE_MAX_BELOW_HIGH_PCT)
+    place = blend.where(near).rank(ascending=False, method="first")
+    first, last = NEXT_IN_LINE_PLACES
+    chosen = place.between(first, last) & frame["Above_MA_30W"].fillna(False).astype(bool)
+    return frame.assign(RS_Place=place)[chosen].sort_values("RS_Place")

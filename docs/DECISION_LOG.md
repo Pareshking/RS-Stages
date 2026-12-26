@@ -694,3 +694,15 @@ rest. This rule does not wait. If more than 2% of symbols (the existing
 every symbol is cut back to the session before it, and never further. The cost
 is explicit: on such a day the published snapshot is one session older. The
 disclosure from D-2.2.8 remains for the stragglers.
+
+### D-2.3.1 — A Next in line list, and no list of base breakouts
+
+The owner asked for stocks leaving a firm base before momentum finds them. Tests over 1999-2026 found no such rule
+that beats 95% of random picks from the same pool (`docs/research/EARLY_ENTRY_RESULTS_2026-12-26.md`), so none is shown as an
+idea. RS places 21 to 90 led all members in all four histories tested, short of the pass mark. They are listed in
+Setups with their record and faults.
+
+The same work found that Stage 1 and Stage 3 (section 5) carry the wrong names: 88% of Stage 1 spells begin in Stage 2
+and 88% of Stage 3 spells in Stage 4. **Not changed here.** The actions tied to them fit what followed: "Stage 3" stocks
+did trail the list. Swapping the names without new actions would turn WATCH into REDUCE on pullbacks, which did not
+trail. The owner decides.
