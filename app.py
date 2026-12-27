@@ -22,7 +22,7 @@ from rs_stages.market import breadth_snapshot, industry_leadership
 from rs_stages.movers import rs_movers, transitions
 from rs_stages.quant import ma_10w_series, ma_30w_series
 from rs_stages import signal_card
-from rs_stages.screener import TREND_HEALTH_CONDITIONS, TREND_TEMPLATE_CONDITIONS
+from rs_stages.screener import TREND_HEALTH_CONDITIONS, TREND_TEMPLATE_CONDITIONS, next_in_line
 from rs_stages.ui import charts
 from rs_stages.ui import components as ui
 from rs_stages.ui import dispatch
@@ -190,9 +190,13 @@ def missing(key: str) -> bool:
         "breadth": "Participation history is not published yet",
         "v21_fields": "This snapshot predates locked-spec v2.1",
         "v22_fields": "The pre-breakout structure is not published yet",
+        "v24_fields": "Waiting for the first run on the corrected formulas",
     }
     write(ui.missing_notice(titles.get(key, "Unavailable"), detail))
     return True
+
+
+missing("v24_fields")
 
 
 # --- shared fragments -------------------------------------------------------
@@ -325,13 +329,13 @@ def page_dashboard() -> None:
                 ui.stat_card(
                     "Confirmed breakouts",
                     f"{BREADTH['breakout_confirmed']:,}",
-                    note=f"of {BREADTH['breakout']:,} breakout setups",
+                    note=f"of {BREADTH['breakout']:,} breakouts in this session",
                     color=POSITIVE if BREADTH["breakout_confirmed"] else "var(--ink)",
                 ),
                 ui.stat_card(
                     "Distribution warnings",
                     f"{BREADTH['distribution']:,}",
-                    note="U/D below 0.7",
+                    note="50-session U/D below 0.7",
                     color=NEGATIVE if BREADTH["distribution"] else "var(--ink)",
                 ),
             ]
@@ -428,30 +432,31 @@ def page_dashboard() -> None:
         )
         write(
             group_shelf_card(
-                "Breakout setups",
-                "Stage 2, within 3% of the 52-week high, on volume above 1.5× the prior-50 baseline — "
-                "confirmation (U/D > 1.3) not yet present.",
-                stage2[stage2["Breakout"].fillna(False).astype(bool) & ~stage2["Breakout_Confirmed"].fillna(False).astype(bool)],
+                "In buy range",
+                "Stage 2 stocks that broke out in the last 10 sessions and are no more than 5% past the pivot.",
+                stage2[stage2.get("In_Buy_Range", pd.Series(False, index=stage2.index)).fillna(False).astype(bool)],
             )
         )
     with right:
         write(
             group_shelf_card(
                 "Confirmed breakouts",
-                "Breakout setup that also carries U/D above 1.3.",
+                "Closed above the high of the 50 sessions before, on volume above 1.5×, with U/D above 1.3.",
                 ordered[ordered["Breakout_Confirmed"].fillna(False).astype(bool)],
             )
         )
         write(
             group_shelf_card(
-                "Timing warnings in leadership",
-                "Stage 2 with RS 80+ that the guide holds back: extended beyond 20% above the "
-                "30-week line, or below the 50-session average.",
-                stage2[
-                    (stage2["RS_Score"] >= 80)
+                "Leaders to hold, not buy",
+                "RS 80+ but pulling back: Stage 3, or Stage 2 below the 50-session average.",
+                ordered[
+                    (ordered["RS_Score"] >= 80)
                     & (
-                        stage2.get("Extended_20Pct", pd.Series(False, index=stage2.index)).fillna(False).astype(bool)
-                        | stage2.get("Below_50DMA", pd.Series(False, index=stage2.index)).fillna(False).astype(bool)
+                        ordered["Stage_Label"].eq("Stage 3")
+                        | (
+                            ordered["Stage_Label"].eq("Stage 2")
+                            & ordered.get("Below_50DMA", pd.Series(False, index=ordered.index)).fillna(False).astype(bool)
+                        )
                     )
                 ],
             )
@@ -504,12 +509,12 @@ SORTS = {
 SCREENER_PRESETS = {
     "None": ("", lambda f: f),
     "Buy candidates": (
-        "Stage 2, RS 80 or better, not extended beyond 20% above the 30-week line, and "
-        "holding the 50-session average — the guide's own entry conditions, composed.",
+        "Every BUY and BUY★: Stage 2, RS 80 or better, above the 50-session average. The test bought "
+        "the 20 with the highest RS, not the whole list. BUY★ marks a nearby pivot; it did not do "
+        "clearly better than BUY.",
         lambda f: f[
             (f["Stage_Label"] == "Stage 2")
             & (pd.to_numeric(f["RS_Score"], errors="coerce") >= 80)
-            & (~f["Extended_20Pct"].fillna(False).astype(bool))
             & (~f["Below_50DMA"].fillna(False).astype(bool))
         ],
     ),
@@ -526,10 +531,10 @@ SCREENER_PRESETS = {
         lambda f: f[f["Trend_Template_Pass"].fillna(False).astype(bool)],
     ),
     "Exit now": (
-        "Stage 4, or Stage 3 with volume confirming distribution — where the guide says reduce.",
+        "Every SELL: Stage 4, or Stage 3 with RS below 50.",
         lambda f: f[
             (f["Stage_Label"] == "Stage 4")
-            | ((f["Stage_Label"] == "Stage 3") & f["Distribution"].fillna(False).astype(bool))
+            | ((f["Stage_Label"] == "Stage 3") & (pd.to_numeric(f["RS_Score"], errors="coerce") < 50))
         ],
     ),
 }
@@ -1052,12 +1057,18 @@ def page_stock() -> None:
             )
         )
     with right:
-        weinstein_conditions = [
+        write(
+            _author_box(
+                "Weinstein", signal_card.weinstein_checklist(row), signal_card.weinstein_line(row)
+            )
+        )
+        st.write("")
+        health_conditions = [
             (label, bool(row.get(field, False)))
             for field, label in TREND_HEALTH_CONDITIONS
             if field in row.index
         ]
-        write(_author_box("Weinstein", weinstein_conditions, signal_card.weinstein_line(row)))
+        write(_author_box("Trend health (our own count)", health_conditions, ""))
 
     # Extension and structural risk
     ext = to_float(row.get("Ext_Pct"))
@@ -1073,7 +1084,7 @@ def page_stock() -> None:
                     (
                         "Above the 30-week line",
                         fmt_pct(ext),
-                        "beyond 20% is a guide timing warning" if math.isfinite(ext) else "",
+                        "beyond 20% is a sizing warning" if math.isfinite(ext) else "",
                         CAUTION if math.isfinite(ext) and ext > 20 else "var(--ink)",
                     ),
                     ("30-week line", fmt_price(ma30), "locked calendar-window average", "var(--ink)"),
@@ -1159,9 +1170,8 @@ def page_stock() -> None:
                 f'<span style="color:var(--sub)">{ui.esc(row.get("Action_Reason", ""))}</span></div>'
                 + quotes
                 + '<div class="ws-note" style="margin-top:10px">Action is Weinstein\'s stage gated by '
-                "O'Neil's strength and volume — the two authorities whose evidence decides it. "
-                "Minervini's reading above is context, not a vote: no Stage, RS ranking, breakout "
-                "test or Action label reads a v2.2 field.</div>"
+                "O'Neil's strength and buy range — the two authorities whose evidence decides it. "
+                "Minervini's reading above is context, not a vote.</div>"
             )
         )
 
@@ -1203,10 +1213,14 @@ def page_stock() -> None:
                     [
                         ("Volume ratio", fmt_ratio(row.get("Volume_Ratio")),
                          "Latest session's volume against the prior-50 baseline."),
+                        ("Weekly volume ratio", fmt_ratio(row.get("Volume_Ratio_4W")),
+                         "Latest five sessions over the weekly average of the 20 before. Weinstein wants 2×."),
+                        ("Mansfield relative strength", fmt_pct(row.get("Mansfield_RS")),
+                         "Weinstein's measure: the RS line against its own 52-week average."),
                         ("U/D ratio", fmt_ratio(row.get("U_D")),
-                         "Up-day volume over down-day volume; below 0.7 is distribution."),
+                         "Up-day volume over down-day volume, 50 sessions; below 0.7 is distribution."),
                         ("Near the 52-week high", ui.state_pill(row.get("Near_52W_High"), "good"),
-                         "Within 3% of the 52-week high — part of O'Neil's breakout setup."),
+                         "Within 3% of the 52-week high."),
                     ]
                     + (
                         [
@@ -1226,17 +1240,19 @@ def page_stock() -> None:
                          "Maximum adjusted High over 52 calendar weeks, 200 sessions minimum."),
                         ("52-week low", fmt_price(row.get("Low_52W")),
                          "Minimum adjusted Low over the same window."),
-                        ("Breakout setup", ui.state_pill(row.get("Breakout"), "good"),
-                         "Stage 2, within 3% of the high, volume ratio above 1.5."),
+                        ("Breakout", ui.state_pill(row.get("Breakout"), "good"),
+                         "Stage 2, closed above the prior 50-session high, volume ratio above 1.5."),
                         ("Confirmed", ui.state_pill(row.get("Breakout_Confirmed"), "good"),
-                         "The setup, plus U/D above 1.3. Never collapsed into one state."),
+                         "The breakout, plus U/D above 1.3. Never collapsed into one state."),
+                        ("In buy range", ui.state_pill(row.get("In_Buy_Range"), "good"),
+                         "Broke out in the last 10 sessions and is 0 to 5% past that pivot."),
                     ],
                 ),
                 ui.evidence_card(
                     "Liquidity",
                     [
                         ("20-session traded value", fmt_inr(row.get("AvgValue20")),
-                         "Mean of close × raw volume over the latest 20 completed sessions."),
+                         "Mean of close × volume over the latest 20 completed sessions."),
                         ("Liquid", ui.state_pill(row.get("Liquid_UI_Filter"), "neutral"),
                          "Above ₹5 crore. A screener filter only; it never re-ranks RS."),
                         ("Decision date", fmt_date(row.get("Date")),
@@ -1319,7 +1335,7 @@ def _prebreakout_section(row: pd.Series) -> None:
                  "good" if pd.notna(ratio) and ratio <= 0.60 else "neutral"),
                 ("Volume dry-up", num(dryup, "×"),
                  "good" if pd.notna(dryup) and dryup <= 0.80 else "neutral"),
-                ("Successive contractions", num(row.get("VCP_Contractions"), digits=0), "neutral"),
+                ("Tighter steps, of 4", num(row.get("VCP_Contractions"), digits=0), "neutral"),
                 ("ATR", num(row.get("ATR_Pct"), "%", 1), "neutral"),
                 ("Setup", "Yes" if bool(row.get("VCP_Setup")) else "No",
                  "good" if bool(row.get("VCP_Setup")) else "neutral"),
@@ -1328,10 +1344,11 @@ def _prebreakout_section(row: pd.Series) -> None:
         ui.evidence_card(
             "Pivot and template",
             [
-                ("Base pivot", num(row.get("VCP_Pivot")), "neutral"),
+                ("Pivot it broke out of, last 10 sessions", num(row.get("Breakout_Pivot"), absent="None"), "neutral"),
+                ("Next pivot, prior 50-session high", num(row.get("VCP_Pivot")), "neutral"),
                 (
-                    "Distance to pivot",
-                    "Through it" if pd.notna(to_pivot) and to_pivot <= 0 else num(to_pivot, "%", 1),
+                    "Distance to the next pivot",
+                    "Through it" if pd.notna(to_pivot) and to_pivot < 0 else num(to_pivot, "%", 1),
                     "good" if pd.notna(to_pivot) and to_pivot <= 3.0 else "neutral",
                 ),
                 (
@@ -1372,8 +1389,8 @@ def _prebreakout_section(row: pd.Series) -> None:
 
     write(
         '<div class="ws-note" style="margin:10px 0 0">None of these is a decision rule. '
-        "No Stage, RS ranking, breakout test or Action label reads any field in this block, "
-        "and a Stage 1 stock scoring 5 of 5 still carries the Stage 1 action. "
+        "Only the base pivot is used elsewhere, by the breakout test. "
+        "A Stage 1 stock scoring 5 of 5 still carries the Stage 1 action. "
         "<b style=\"color:var(--ink)\">Three of the trend template's eight thresholds are "
         "provisional</b> — the 52-week-low, 52-week-high and RS cut-offs are transcribed from "
         "the published template and await verification against NSE history; the other five are "
@@ -1465,9 +1482,10 @@ def page_methodology() -> None:
             "into five blocks and compares the last block's high-low range against the first; "
             "volume dry-up compares the last ten sessions against the fifty before them, which "
             "is the opposite instrument to the volume ratio used for breakouts. The pivot is "
-            "the base's highest high. Stage 1 readiness counts five conditions so the largest "
-            "and most undifferentiated bucket can be ranked. None of it is a decision rule: no "
-            "Stage, RS ranking, breakout test or Action label reads any v2.2 field. "
+            "the highest high of the 50 sessions before the latest one, and a breakout is a close "
+            "above it. Stage 1 readiness counts five conditions. Apart from the pivot, none of it "
+            "is a decision rule. In our tests contracting bases did about as well as other Stage 2 "
+            "stocks, and Stage 1 stocks scoring 4 or 5 still trailed the market. "
             "Three of the trend template's eight thresholds are provisional — the 52-week-low, "
             "52-week-high and RS cut-offs are transcribed from the published template and await "
             "verification against NSE history; the other five are structural comparisons and "
@@ -1492,10 +1510,11 @@ def page_methodology() -> None:
             "Stage",
             "The 30-week line is a simple average over every valid session in a 30-calendar-week window "
             "ending at T — not a fixed 150-row trading-day average. Slope is the 10-session percentage "
-            "change in that average. Stage 2 Advancing: close above the line, slope positive. Stage 3 "
-            "Topping: above, slope not positive. Stage 4 Declining: at or below, slope not positive. "
-            "Stage 1 Basing: at or below, slope positive. Stage is categorical and is never treated "
-            "as a number.",
+            "change in that average. Stage 2 Advancing: close above the line, slope positive. Stage 4 "
+            "Declining: at or below, slope not positive. When only one of the two holds, the last "
+            "trend decides: after Stage 2 it is Stage 3 Topping, after Stage 4 it is Stage 1 Basing. "
+            "Most Stage 3 spells are pullbacks that last days, not tops. A stock with no earlier "
+            "trend in its history has no stage.",
         ),
         (
             "The 10-week line",
@@ -1509,51 +1528,61 @@ def page_methodology() -> None:
             "requiring at least 200 valid sessions; the 52-week low mirrors it exactly. Proximity means "
             "close at or above 97% of that high. Volume ratio divides the latest completed session's "
             "volume by the mean of the 50 sessions before it, which excludes the session itself. U/D "
-            "sums up-volume against down-volume over the 20 completed sessions ending at T; unchanged "
+            "sums up-volume against down-volume over the 50 completed sessions ending at T; unchanged "
             "closes count as neither. Bands: above 1.5 strong accumulation, above 1.3 accumulating, "
             "0.7–1.3 neutral, below 0.7 distribution warning, below 0.6 heavy distribution.",
         ),
         (
             "Breakout and confirmation",
-            "A breakout setup requires Stage 2, a close within 3% of the 52-week high and a volume "
-            "ratio above 1.5. Confirmation additionally requires U/D above 1.3. The two states are "
-            "reported separately and are never collapsed into one.",
+            "A breakout is a Stage 2 close above the highest high of the 50 sessions before it, on a "
+            "volume ratio above 1.5. It belongs to that one session. Confirmation additionally "
+            "requires U/D above 1.3. A stock is in buy range while it is in Stage 2, broke out in "
+            "the last 10 sessions and is no more than 5% past that pivot, which is O'Neil's limit "
+            "for chasing.",
         ),
         (
             "Timing warnings",
             "Extended is close above 1.20 × the 30-week line. Below-50DMA is close under the 50 "
-            "completed-session average. Both are timing warnings that gate the Action; neither "
+            "completed-session average. Below-50DMA turns a BUY into a HOLD. Extended is a warning "
+            "about size only: extended leaders did no worse in our tests. Neither "
             "reclassifies Stage. The guide's pullback-with-volume-drying condition was held open "
             "through v2.1 for want of a precise definition; v2.2 closes it by sourcing the "
             "concept from Minervini rather than inventing one. See \u201cBefore the move\u201d above.",
         ),
         (
             "The Action layer",
-            "Stage 4 is always SELL. Stage 3 is SELL below RS 50, otherwise REDUCE. Stage 1 is WATCH★ "
-            "at RS 80+, WATCH at 50–79, AVOID below 50. In Stage 2, distribution gives REDUCE; RS "
-            "below 50 gives WAIT; RS 50–79 gives WAIT on a breakout and otherwise HOLD; at RS 80+ an "
-            "extension or 50DMA warning gives WAIT, a confirmed breakout gives BUY★, an unconfirmed "
-            "setup gives BUY, and otherwise HOLD. Stage takes precedence over RS wherever the two "
-            "conflict. Action is an interpretation of the evidence beside it and never modifies, "
-            "replaces or hides the underlying calculation.",
+            "Stage 4 is always SELL. Stage 3 is HOLD at RS 80+, REDUCE at 50–79, SELL below 50. "
+            "Stage 1 is WATCH★ at RS 80+, WATCH at 50–79, AVOID below 50. In Stage 2, RS below 50 "
+            "gives WAIT, 50–79 gives HOLD, and 80+ gives BUY while the close is above its 50-session "
+            "average, else HOLD. BUY★ is a BUY that is also in buy range. "
+            "Tested on 20 equal places filled by highest RS and reviewed weekly, these labels made "
+            "21.7% a year on the Nifty 500 from 2018 to 2026 before tax, against 9.9% for all "
+            "members held equally, with a worst fall of 43%. The old labels lost 0.6% a year with half "
+            "the money in cash. The rules were picked "
+            "from eight versions on 2010–2017. A BUY is close to a momentum rank, so expect overlap "
+            "with a momentum book.",
         ),
         (
             "Liquidity",
-            "The 20-session mean of close × raw volume; liquid means above ₹5 crore. This is a "
+            "The 20-session mean of close × volume; liquid means above ₹5 crore. This is a "
             "presentation filter only and never re-ranks the RS universe.",
         ),
         (
             "Attribution and limits",
-            "Stage structure and the 30-week average follow Stan Weinstein; relative-strength "
-            "leadership and breakout principles follow William O'Neil; the trend template and the "
+            "Each rule belongs to one author. Stan Weinstein: the stages, the 30-week line, Mansfield "
+            "relative strength and the 2× weekly volume test. William O'Neil: the RS rank, 50-session "
+            "up/down volume, the breakout on heavy volume and the 5% buy range; the 40/20/20/20 weights "
+            "are the common reconstruction of his rating, not a published formula. Ours: the pivot as a "
+            "50-session high, the 1.3 and 0.7 up/down marks, the 10-session window, trend health, "
+            "readiness and Next in line. The trend template and the "
             "volatility-contraction pattern added in v2.2 follow Mark Minervini, whose numeric "
             "criteria are implemented verbatim while the contraction detector is ours, and whose "
             "template thresholds remain provisional pending verification against the source text. "
-            "No Action label reads any v2.2 field. The nine-label mechanical "
+            "The nine-label mechanical "
             "mapping is this project's specification adopted from the supplied NSE Signal "
             "Interpretation Guide, not a verbatim rule from either book. The visual system and layout "
             "follow the WealthStar reference terminal as a design source. Prices are end-of-day from "
-            "yfinance with auto-adjustment; volume is unadjusted. Figures are for study, not "
+            "yfinance, adjusted for splits and dividends; volume is adjusted for splits. Figures are for study, not "
             "real-time execution.",
         ),
     ]
@@ -1631,7 +1660,7 @@ def page_setups() -> None:
     groups = st.segmented_control(
         "Setup",
         ["Trend template", "RS leading price", "Contracting base", "Stage 1 ready",
-         "Stacked (2+)", "All"],
+         "Next in line", "Stacked (2+)", "All"],
         default="Trend template",
         key="setups_group",
     )
@@ -1662,15 +1691,29 @@ def page_setups() -> None:
         ),
         "Contracting base": (
             "Range tightening to 0.60× or less across the 50-session base, volume drying to "
-            "0.80× or less, and at least two successive contractions. Minervini's pattern; "
-            "the detector is ours, stated in §10.5.",
+            "0.80× or less, and at least two of the four block-to-block steps tighter. Minervini's pattern; "
+            "the detector is ours, stated in §10.5. In our tests these did about as well as other "
+            "Stage 2 stocks, not better.",
             lambda f: f[f["VCP_Setup"].fillna(False).astype(bool)],
         ),
         "Stage 1 ready": (
-            "Stage 1 stocks scoring 4 or 5 of the readiness count: the decline has stopped, "
-            "RS is no longer lagging, the range is tightening, volume is drying and the "
-            "10-week line has been reclaimed.",
+            "Stage 1 stocks, coming out of a decline, that meet 4 or 5 of: the 30-week line has "
+            "stopped falling, RS is 50 or better, the range is tightening, volume is drying, and "
+            "price is above the 10-week line. In our tests these stocks still trailed the market "
+            "over the next three months, so this is a list to watch.",
             lambda f: f[pd.to_numeric(f["Stage1_Readiness"], errors="coerce") >= 4],
+        ),
+        "Next in line": (
+            "The 21st to 90th strongest stocks by RS, counted among those within 20% of their "
+            "52-week high, and above their 30-week line. Unlike the other sections, these stocks "
+            "have already moved. The top 20 are left out because a momentum book usually holds "
+            "stocks like them; check for overlap with yours. The tested rule: check once a week, "
+            "fill 20 equal places from the top of this list, sell on a weekly close below the "
+            "30-week line. On the Nifty 500 it made 21.9% a year from 2010 to 2026 before tax, "
+            "against 10.9% for all members held equally. It fell 36% at its worst, lost 17% in "
+            "2025, and moves closely with a momentum book. The rule was found by searching, so "
+            "expect less than the test shows.",
+            lambda f: f,
         ),
         "Stacked (2+)": (
             "Names satisfying two or more of the four conditions at once. The sections above "
@@ -1686,6 +1729,10 @@ def page_setups() -> None:
     }
     label = groups if groups in explain else "Trend template"
     description, predicate = explain[label]
+    in_line = label == "Next in line"
+    columns = ui.NEXT_COLUMNS if in_line else ui.SETUP_COLUMNS
+    if in_line:
+        view = next_in_line(view)      # places are counted before the filters below
 
     if liquid_only and "Liquid_UI_Filter" in view.columns:
         view = view[view["Liquid_UI_Filter"].fillna(False).astype(bool)]
@@ -1694,6 +1741,8 @@ def page_setups() -> None:
     view = predicate(view)
 
     column, ascending = SETUP_SORTS[sort_label]
+    if in_line and sort_label == next(iter(SETUP_SORTS)):
+        sort_label, column, ascending = "RS place", "RS_Place", True
     if column in view.columns:
         sortable = view[pd.to_numeric(view[column], errors="coerce").notna()]
         unsortable = view[pd.to_numeric(view[column], errors="coerce").isna()]
@@ -1721,14 +1770,14 @@ def page_setups() -> None:
     )
     write(
         ui.screener_table(
-            view.head(PAGE_SIZE), cached_sparklines(), columns=ui.SETUP_COLUMNS
+            view.head(PAGE_SIZE), cached_sparklines(), columns=columns
         )
     )
     if len(view) > PAGE_SIZE:
         with st.expander(f"The remaining {len(view) - PAGE_SIZE:,}"):
             write(
                 ui.screener_table(
-                    view.iloc[PAGE_SIZE:], cached_sparklines(), columns=ui.SETUP_COLUMNS
+                    view.iloc[PAGE_SIZE:], cached_sparklines(), columns=columns
                 )
             )
 

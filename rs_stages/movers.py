@@ -17,14 +17,14 @@ import pandas as pd
 #: Boolean-field transitions, as (field, direction, group label, description).
 #: ``direction`` is True for False→True and False for True→False.
 FLAG_TRANSITIONS = (
-    ("Breakout", True, "New breakout setup", "Stage 2, within 3% of the 52-week high, on volume > 1.5×."),
-    ("Breakout_Confirmed", True, "Newly confirmed breakout", "Breakout setup that now also has U/D > 1.3."),
-    ("Breakout_Confirmed", False, "Lost breakout confirmation", "Confirmation conditions no longer hold."),
+    ("Breakout", True, "New breakout", "Stage 2, closed above the high of the 50 sessions before, on volume above 1.5×."),
+    ("Breakout_Confirmed", True, "Newly confirmed breakout", "A breakout that also has U/D above 1.3."),
+    ("In_Buy_Range", False, "Left the buy range", "Fell back under the breakout pivot, ran more than 5% past it, or ten sessions passed."),
     ("Above_MA_10W", True, "Reclaimed the 10-week line", "Close moved back above the 10-calendar-week average."),
     ("Above_MA_10W", False, "Lost the 10-week line", "Close moved below the 10-calendar-week average."),
     ("Near_52W_High", True, "Moved within 3% of the 52-week high", "Close is now inside the locked 3% proximity band."),
     ("Extended_20Pct", True, "Newly extended beyond 20%", "Close is now more than 20% above the 30-week line."),
-    ("Distribution", True, "New distribution warning", "U/D fell below 0.7."),
+    ("Distribution", True, "New distribution warning", "50-session U/D fell below 0.7. A caution, not an Action."),
     ("Distribution", False, "Distribution warning cleared", "U/D recovered to 0.7 or above."),
 )
 

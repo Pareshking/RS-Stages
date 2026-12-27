@@ -26,7 +26,7 @@ Correctness takes precedence over speed, presentation, and backtest performance.
 
 The pure calculation layer is in `rs_stages/quant.py` and tests are in `tests/test_quant.py`.
 
-Locked methodology includes calendar-date RS lookbacks, a 30-calendar-week MA, a 10-calendar-week MA, a 10-session MA slope, a 52-calendar-week high and low each requiring at least 200 valid sessions, a prior-50-session shifted volume baseline, and a 20-session Up/Down volume ratio.
+Locked methodology includes calendar-date RS lookbacks, a 30-calendar-week MA, a 10-calendar-week MA, a 10-session MA slope, a 52-calendar-week high and low each requiring at least 200 valid sessions, a prior-50-session shifted volume baseline, and a 50-session Up/Down volume ratio.
 
 ## Architecture
 

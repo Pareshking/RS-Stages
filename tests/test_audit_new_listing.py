@@ -63,6 +63,21 @@ def test_the_audit_publishes_with_listings_of_every_age(run_audit):
     assert set(run_audit().index) == {f"L{n}" for n in LISTED_FOR}
 
 
+@pytest.mark.parametrize("name,wrong,field", [
+    ("stage_series", lambda close, ma: pd.Series("Stage 1 — Basing", close.index), "Stage"),
+    ("up_down_ratio", lambda close, volume, end: 1.0, "U/D"),
+    ("breakout_pivot", lambda *a: 1.0, "Breakout_Pivot"),
+    ("breakout", lambda *a: True, "Breakout"),
+    ("mansfield_rs", lambda *a: 1.0, "Mansfield_RS"),
+    ("weekly_volume_ratio", lambda *a: 1.0, "Volume_Ratio_4W"),
+    ("in_buy_range", lambda *a: True, "In_Buy_Range"),
+])
+def test_every_corrected_formula_has_a_working_independent_check(run_audit, monkeypatch, name, wrong, field):
+    monkeypatch.setattr(f"rs_stages.screener.{name}", wrong)
+    with pytest.raises(SystemExit, match=f"{field} mismatch"):
+        run_audit()
+
+
 def test_the_pivot_check_still_catches_a_wrong_production_value(run_audit, monkeypatch):
     """Tolerating empty rows must not have disarmed the reconciliation."""
     monkeypatch.setattr("rs_stages.screener.vcp_pivot", lambda high, end: 1.0)

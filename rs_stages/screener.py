@@ -10,13 +10,15 @@ from .quant import (
     base_depth_pct,
     breakout,
     breakout_confirmed,
-    classify_stage,
+    breakout_pivot,
     high_52w,
+    in_buy_range,
     low_52w,
     ma_10w_series,
     ma_30w,
     ma_30w_series,
     ma_slope_pct,
+    mansfield_rs,
     contraction_ratio,
     pct_to_pivot,
     range_blocks,
@@ -29,6 +31,7 @@ from .quant import (
     rs_score,
     sma,
     sma_rising,
+    stage_series,
     stage1_readiness,
     trend_template,
     up_down_ratio,
@@ -37,6 +40,7 @@ from .quant import (
     vcp_setup,
     volume_dryup,
     volume_ratio,
+    weekly_volume_ratio,
     TREND_TEMPLATE_RISING_SESSIONS,
 )
 
@@ -104,13 +108,15 @@ def _analyze_symbol(
         row["RS_Blend"] = float("nan")
 
     ma_30w_full = ma_10w_full = None
+    stages = pd.Series(dtype=object)
     try:
         ma = ma_30w(close, t)
         ma_30w_full = ma_30w_series(close.loc[:t])
         slope = ma_slope_pct(ma_30w_full, t, sessions=10)
         row["MA_30W"] = ma
         row["MA_30W_Slope_10S_Pct"] = slope
-        row["Stage"] = classify_stage(float(close.loc[t]), ma, slope)
+        stages = stage_series(close.loc[:t], ma_30w_full)
+        row["Stage"] = stages.get(t)
     except (ValueError, KeyError):
         row["MA_30W"] = float("nan")
         row["MA_30W_Slope_10S_Pct"] = float("nan")
@@ -149,6 +155,11 @@ def _analyze_symbol(
         row["Volume_Ratio"] = volume_ratio(volume, t)
     except (ValueError, KeyError):
         row["Volume_Ratio"] = float("nan")
+
+    try:
+        row["Volume_Ratio_4W"] = weekly_volume_ratio(volume, t)
+    except (ValueError, KeyError):
+        row["Volume_Ratio_4W"] = float("nan")
 
     try:
         row["U_D"] = up_down_ratio(close, volume, t)
@@ -197,30 +208,14 @@ def _analyze_symbol(
     row["Distribution"] = bool(pd.notna(row["U_D"]) and row["U_D"] < 0.7)
     row["Heavy_Distribution"] = bool(pd.notna(row["U_D"]) and row["U_D"] < 0.6)
 
-    row["Breakout"] = (
-        breakout(
-            row.get("Stage"),
-            float(close.loc[t]),
-            row.get("High_52W", float("nan")),
-            row.get("Volume_Ratio", float("nan")),
-        )
-        if row.get("Stage")
-        else False
-    )
-    row["Breakout_Confirmed"] = (
-        breakout_confirmed(
-            row.get("Stage"),
-            float(close.loc[t]),
-            row.get("High_52W", float("nan")),
-            row.get("Volume_Ratio", float("nan")),
-            row.get("U_D", float("nan")),
-        )
-        if row.get("Stage")
-        else False
-    )
-
-    row.update(_prebreakout(data, close, high, volume, t, benchmark, row.get("Stage")))
+    row.update(_prebreakout(data, close, high, volume, t, benchmark, row["Stage"]))
     row["Pct_To_Pivot"] = pct_to_pivot(row["Close"], row["VCP_Pivot"])
+
+    test = (row["Stage"], row["Close"], row["VCP_Pivot"], row["Volume_Ratio"])
+    row["Breakout"] = breakout(*test)
+    row["Breakout_Confirmed"] = breakout_confirmed(*test, row["U_D"])
+    row["Breakout_Pivot"] = breakout_pivot(stages, close, high, volume, t)
+    row["In_Buy_Range"] = in_buy_range(row["Stage"], row["Close"], row["Breakout_Pivot"])
 
     trend = None
     if trend_sessions is not None:
@@ -313,11 +308,13 @@ def _prebreakout(
     row["RS_Line"] = float("nan")
     row["RS_Line_High_52W"] = float("nan")
     row["RS_Line_At_High"] = False
+    row["Mansfield_RS"] = float("nan")
     if benchmark is not None:
         try:
             line = rs_line(close.loc[:t], benchmark)
             if not line.empty:
                 row["RS_Line"] = float(line.iloc[-1])
+                row["Mansfield_RS"] = mansfield_rs(line, t)
                 row["RS_Line_High_52W"] = rs_line_high_52w(line, t)
                 row["RS_Line_At_High"] = rs_line_at_high(
                     row["RS_Line"], row["RS_Line_High_52W"]
@@ -431,3 +428,25 @@ def analyze_universe_with_trend(
         if trend is not None:
             trends[str(symbol)] = trend
     return _finalize(pd.DataFrame(rows).set_index("Symbol")), trends
+
+
+#: §11.2 — Next in line: the RS places just behind the leaders.
+NEXT_IN_LINE_PLACES = (21, 90)
+NEXT_IN_LINE_MAX_BELOW_HIGH_PCT = 20.0
+
+
+def next_in_line(frame: pd.DataFrame) -> pd.DataFrame:
+    """Stocks placed 21 to 90 by RS among those within 20% of their 52-week high.
+
+    Places are counted over the whole frame, so filter after calling this, never
+    before. Rows not above the 30-week line keep their place but are left out.
+    Adds ``RS_Place`` and returns the best place first. Ranking only: no Stage,
+    RS or Action rule reads it.
+    """
+    blend = pd.to_numeric(frame["RS_Blend"], errors="coerce")
+    below_high = pd.to_numeric(frame["Pct_From_52W_High"], errors="coerce")
+    near = blend.notna() & (below_high >= -NEXT_IN_LINE_MAX_BELOW_HIGH_PCT)
+    place = blend.where(near).rank(ascending=False, method="first")
+    first, last = NEXT_IN_LINE_PLACES
+    chosen = place.between(first, last) & frame["Above_MA_30W"].fillna(False).astype(bool)
+    return frame.assign(RS_Place=place)[chosen].sort_values("RS_Place")

@@ -134,9 +134,13 @@ Each section is one published condition, named for its source and section:
    still meaningfully below its own (§4.1). The ordering is the signal.
 3. **Coiling** — contracting range on drying volume within a Stage 2 base
    (§10.5).
-4. **Stage 1 readiness** — a count in [0, 5] over basing names, surfacing the
-   ones furthest along before a Stage 2 transition is confirmed. The section
+4. **Stage 1 readiness** — a count in [0, 5] over stocks coming out of a decline. Its text must say that
+   high counts did not lead to better returns in the tests. The section
    selects 4 or better.
+
+A fifth section, **Next in line** (LOCKED_SPEC 11.2), is a ranking and not a pre-breakout condition: it does not
+enter the evidence count. It opens in place order, shows Action beside the place because the two can disagree, and
+its text must state the tested rule, the worst fall, the losing year and that the rule was found by searching.
 
 ### The sections are evidence to combine, not a menu to choose from
 

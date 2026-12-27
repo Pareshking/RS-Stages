@@ -61,7 +61,7 @@ Production inputs:
 
 - `Close`: adjusted Close from yfinance with `auto_adjust=True`.
 - `High`: adjusted High from yfinance with `auto_adjust=True`.
-- `Volume`: raw share volume.
+- `Volume`: share volume, already adjusted for splits by Yahoo.
 
 Open and Low are not required for core calculations.
 
@@ -157,9 +157,9 @@ rising=Slope\%(T)>0
 \]
 
 - Stage 2 — Advancing: above MA and rising.
-- Stage 3 — Topping: above MA and not rising.
-- Stage 4 — Declining: below MA and not rising.
-- Stage 1 — Basing: below MA and rising.
+- Stage 4 — Declining: at or below MA and not rising.
+- Only one of the two: Stage 3 — Topping when the last trend was Stage 2, Stage 1 — Basing when it was Stage 4, unavailable
+  when there was none.
 
 Stages are categorical/cyclical states. Never infer transitions from numeric ordering of labels.
 
@@ -187,7 +187,7 @@ nearHigh(T)=Close_T\ge0.97\times High_{52W}(T)
 
 ## 7. Volume Ratio
 
-The production baseline is the mean raw volume of the **50 prior completed sessions**, excluding the latest completed session's own volume:
+The production baseline is the mean volume of the **50 prior completed sessions**, excluding the latest completed session's own volume:
 
 \[
 VolBase_{50}(T)=mean(V_{T-50},...,V_{T-1})
@@ -226,17 +226,17 @@ An unchanged close contributes to neither side.
 For the latest completed session `T`:
 
 \[
-UpVol20_T=\sum_{k=T-19}^{T}UpVol_k
+UpVol50_T=\sum_{k=T-49}^{T}UpVol_k
 \]
 
 \[
-DownVol20_T=\sum_{k=T-19}^{T}DownVol_k
+DownVol50_T=\sum_{k=T-49}^{T}DownVol_k
 \]
 
 The latest completed session is included. The upcoming decision/execution session is excluded.
 
 \[
-UD_T=\frac{UpVol20_T}{DownVol20_T}
+UD_T=\frac{UpVol50_T}{DownVol50_T}
 \]
 
 No arbitrary `+1` denominator adjustment is permitted.
@@ -247,7 +247,7 @@ Zero handling:
 - Down = 0 and Up > 0 → +infinity.
 - Down = 0 and Up = 0 → undefined/NaN.
 
-Complete 20-session history is required.
+Complete 50-session history is required.
 
 Thresholds:
 
@@ -261,25 +261,35 @@ Boundary precedence must be explicitly tested.
 
 ## 9. Breakout / Volume Signals
 
-### 9.1 Breakout setup
+### 9.1 Breakout
 
 Requires:
 
 - Stage 2;
-- `nearHigh=True`;
+- `Close_T > VCP_Pivot`, the highest High of the 50 sessions before T;
 - `VolRatio > 1.5`.
 
-No U/D requirement is required for the setup label.
+It is a one-session event, with no U/D requirement.
 
 ### 9.2 Breakout Confirmed
 
-Requires all Breakout setup conditions plus:
+Requires all Breakout conditions plus:
 
 \[
 UD>1.3
 \]
 
-Setup and confirmation remain separate fields.
+Breakout and confirmation remain separate fields.
+
+### 9.3 Buy range
+
+`Breakout_Pivot` is the pivot of a breakout in the last 10 sessions with no other in the 10 sessions before it.
+`In_Buy_Range = Stage 2 and Breakout_Pivot < Close_T <= 1.05 * Breakout_Pivot`.
+
+### 9.4 Weinstein's strength and volume
+
+`Mansfield_RS = (RS_Line_T / mean(RS_Line over 52 calendar weeks) - 1) * 100`.
+`Volume_Ratio_4W = sum(Volume, latest 5 sessions) / (sum(Volume, the 20 before) / 4)`. No Action reads either.
 
 ## 10. Liquidity Filter
 
@@ -323,7 +333,7 @@ Before production implementation is considered mathematically validated, indepen
 10. 3% near-high condition.
 11. Prior-50-session volume baseline with `shift(1)`.
 12. Up/down volume classification.
-13. 20-session U/D ratio using the latest completed session.
+13. 50-session U/D ratio using the latest completed session.
 14. Zero-denominator U/D handling.
 15. Breakout vs Breakout Confirmed distinction.
 16. Optional liquidity filter isolation.
@@ -552,7 +562,7 @@ flagged symbols were in decline. A default parameter would have let existing
 call sites retain that defect silently. See DECISION_LOG D-2.2.5.
 
 ```
-VCP_Pivot    = highest High over the trailing 50 sessions
+VCP_Pivot    = highest High of the 50 sessions before T
 Pct_To_Pivot = (VCP_Pivot / Close(T) - 1) * 100
 ```
 

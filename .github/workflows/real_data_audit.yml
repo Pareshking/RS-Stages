@@ -15,6 +15,10 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/real_data_audit.yml"
+      # A formula change republishes at once, so the site's text and numbers agree.
+      - "rs_stages/quant.py"
+      - "rs_stages/screener.py"
+      - "rs_stages/actions.py"
   workflow_dispatch:
     inputs:
       decision_date:

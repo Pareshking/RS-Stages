@@ -19,6 +19,7 @@ from rs_stages.signal_card import (
     source_line,
     volume_state,
     wait_note,
+    weinstein_checklist,
     weinstein_line,
 )
 
@@ -43,7 +44,7 @@ def test_welcorp_reads_as_the_guide_states():
     assert extension_band(89.0)[0] == "very extended"
     # The guide's caution: valid signal, poor entry, size small or wait.
     caution = caution_note(row)
-    assert "very far above" in caution and "size very small" in caution
+    assert "very far above" in caution and "size very small" in caution and "not a WAIT" in caution
 
 
 def test_atherenerg_is_top_2_percent():
@@ -63,7 +64,7 @@ def test_hscl_heavy_distribution_conflicts_with_stage_2():
     row = _row(RS_Score=86.0, Volume_Ratio=1.66, U_D=0.34, Ext_Pct=12.0)
     assert volume_state(row) == "heavy distribution"
     note = conflict_note(row)
-    assert "contradicts" in note and "Stage 3 may be forming" in note
+    assert "contradicts" in note and "does not change the Action" in note
     rows = {r.signal: r for r in signal_rows(row)}
     assert rows["U/D ratio"].status == "caution"
     # +12% is the guide's "normal range".
@@ -110,7 +111,8 @@ def test_a_wait_names_every_missing_condition():
                Extended_20Pct=True, Below_50DMA=True)
     note = wait_note(row, "WAIT")
     assert "Stage 1" in note and "needs 80" in note
-    assert "extended beyond 20%" in note and "below the 50-session average" in note
+    assert "extended" not in note      # a caution, no longer a reason to wait
+    assert "below the 50-session average" in note
 
 
 def test_no_wait_note_when_the_action_is_not_waiting():
@@ -139,6 +141,28 @@ def test_unavailable_values_render_as_a_dash_not_a_zero():
 def test_infinite_ud_is_shown_as_infinity_not_a_crash():
     rows = {r.signal: r for r in signal_rows(_row(U_D=float("inf")))}
     assert rows["U/D ratio"].value == "∞"
+    assert rows["U/D ratio"].status == "met"
+    assert volume_state(_row(U_D=float("inf"))) == "strong accumulation"
+
+
+@pytest.mark.parametrize("ext,status", [
+    (-10.0, "unmet"), (-1.0, "caution"), (1.0, "caution"), (2.0, "met"), (20.0, "met"), (20.1, "caution"),
+])
+def test_only_a_stock_above_its_line_is_in_the_comfort_band(ext, status):
+    """A stock 10% below its line used to read as comfortable."""
+    rows = {r.signal: r for r in signal_rows(_row(Ext_Pct=ext))}
+    assert rows["Extension"].status == status
+
+
+def test_a_leader_in_stage_3_is_held_not_condemned():
+    note = conflict_note(_row(Stage="Stage 3 — Topping", RS_Score=90.0))
+    assert "Hold, do not add" in note and "least bad" not in note
+
+
+def test_the_pivot_row_says_through_only_when_price_is_above_it():
+    for distance, status in ((-0.1, "met"), (0.0, "unmet"), (3.0, "unmet")):
+        rows = {r.signal: r for r in signal_rows(_row(Pct_To_Pivot=distance))}
+        assert rows["Base pivot"].status == status
 
 
 def test_every_source_the_spec_claims_is_actually_cited():
@@ -230,8 +254,8 @@ def test_oneil_checklist_has_three_items_without_v22_fields():
     assert len(checklist) == 3
     assert [label for label, _ in checklist] == [
         "Relative strength 80 or better (leadership)",
-        "Volume 1.5× or more confirms the breakout",
-        "Up/down volume 1.3× or more confirms accumulation",
+        "Volume above 1.5× confirms a breakout",
+        "Up/down volume above 1.3 confirms accumulation (IBD's own mark is 1.0)",
     ]
 
 
@@ -250,4 +274,14 @@ def test_oneil_checklist_marks_match_the_same_thresholds_signal_rows_uses():
     checklist = dict(oneil_checklist(row))
     rows = {r.signal: r.status for r in signal_rows(row)}
     assert checklist["Relative strength 80 or better (leadership)"] == (rows["Relative strength"] == "met")
-    assert checklist["Volume 1.5× or more confirms the breakout"] == (rows["Volume ratio"] == "met")
+    assert checklist["Volume above 1.5× confirms a breakout"] == (rows["Volume ratio"] == "met")
+
+
+def test_each_author_is_credited_only_with_their_own_rules():
+    """The box named Weinstein used to hold the RS rank and a 10-week line."""
+    row = _row(Above_MA_30W=True, MA_30W_Rising=True, Mansfield_RS=0.0, Volume_Ratio_4W=2.0, Breakout=True)
+    labels = dict(weinstein_checklist(row))
+    assert list(labels.values()) == [True, True, False, True]
+    assert not any("10-week" in label or "RS ≥" in label for label in labels)
+    assert "broke out" in oneil_line(row)
+    assert "breakout" not in weinstein_line(row).lower()

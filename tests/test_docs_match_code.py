@@ -44,6 +44,10 @@ def text() -> str:
         ("VOLUME_DRYUP_RECENT", 10),
         ("VOLUME_DRYUP_BASELINE", 50),
         ("VCP_BASE_SESSIONS", 50),
+        ("UD_SESSIONS", 50),
+        ("BREAKOUT_VOLUME_RATIO", 1.5),
+        ("BREAKOUT_RECENT_SESSIONS", 10),
+        ("BUY_RANGE_PCT", 5.0),
         ("ATR_SESSIONS", 14),
     ],
 )
@@ -81,7 +85,7 @@ def test_volume_dryup_windows_are_documented_as_disjoint(text):
 
 
 def test_the_pivot_records_that_it_is_the_base_high_not_the_final_contraction(text):
-    assert "highest High over the trailing 50 sessions" in text
+    assert "highest High of the 50 sessions before T" in text
     assert "highest High within the final contraction" not in text
 
 

@@ -312,10 +312,19 @@ def test_base_depth_is_peak_to_trough_not_distance_from_the_52_week_high():
 def test_pivot_is_the_base_high_and_the_distance_signs_correctly():
     data = _frame()
     pivot = quant.vcp_pivot(data["High"], END)
-    assert pivot == pytest.approx(max(list(data["High"])[-quant.VCP_BASE_SESSIONS:]))
+    assert pivot == pytest.approx(max(list(data["High"])[-quant.VCP_BASE_SESSIONS - 1 : -1]))
     assert quant.pct_to_pivot(pivot, pivot) == pytest.approx(0.0)
     assert quant.pct_to_pivot(pivot * 0.9, pivot) > 0     # still below the pivot
     assert quant.pct_to_pivot(pivot * 1.1, pivot) < 0     # already through it
+
+
+def test_todays_own_high_never_raises_the_pivot():
+    """Counting it made a close above the pivot impossible: 0 of 749 stocks were through."""
+    data = _frame()
+    high = data["High"].copy()
+    before = quant.vcp_pivot(high, END)
+    high.iloc[-1] = before * 2
+    assert quant.vcp_pivot(high, END) == before
 
 
 def test_pivot_and_near_52w_high_are_different_references():
