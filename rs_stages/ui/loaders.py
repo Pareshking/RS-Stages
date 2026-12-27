@@ -305,7 +305,7 @@ def load_snapshot() -> Snapshot:
 
     if not set(V24_FIELDS) <= set(research.columns):
         missing["v24_fields"] = (
-            "The stages, pivots, breakouts, U/D and Actions shown come from the last run on the "
+            "The stages, pivots, breakouts, up/down volume and Actions shown come from the last run on the "
             "old formulas. The text describes the corrected ones. The next data refresh replaces them."
         )
 

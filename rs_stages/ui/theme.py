@@ -352,6 +352,8 @@ table.ws-table tr.ws-group th{font-size:.8125rem;font-weight:640;color:var(--sub
   .ws-stat-row{grid-template-columns:repeat(2,minmax(0,1fr))}
   .ws-name .co{max-width:128px}
   table.ws-table th,table.ws-table td{padding:10px 7px !important}
+  table.ws-table thead th{white-space:normal !important;line-height:1.25;vertical-align:bottom}
+  table.ws-table thead th.right{min-width:66px}
   .ws-rs i{display:none}
   [data-testid="stButtonGroup"] button{min-height:40px}
   .ws-verdict{flex-direction:column;gap:2px}

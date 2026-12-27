@@ -71,7 +71,7 @@ def test_every_reason_names_the_rule_that_fired():
         (dict(Stage=None), "too little history"),
         (dict(RS_Score=30), "RS is below 50"),
         (dict(RS_Score=70), "short by 10"),
-        (dict(RS_Score=90, Below_50DMA=True), "below its 50-session average"),
+        (dict(RS_Score=90, Below_50DMA=True), "below its 50-DMA"),
         (dict(RS_Score=90, In_Buy_Range=True), "within 5% of the pivot"),
         (dict(RS_Score=90), "No recent breakout"),
     ]

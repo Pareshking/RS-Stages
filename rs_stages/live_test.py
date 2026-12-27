@@ -15,7 +15,7 @@ RULES = {
     "S2": ("Small and waking up", "Smaller stocks with few bad days, trading more than usual over the last 3 months."),
     "S3": ("Buyers in charge", "Few bad days, wide daily ranges, and most of the money traded on rising days."),
     "S4": ("Dividend and buyback", "High dividend yield, a recent buyback, and more traded on days the price rises."),
-    "S5": ("Low swing, rising interest", "Moves less than the market, trades more than usual, with the money on rising days."),
+    "S5": ("Low volatility, rising interest", "Moves less than the market, trades more than usual, with the money on rising days."),
     "S6": ("Dropped from the Nifty 500", "Every tradable stock removed from the Nifty 500 in the last 5 years. Index funds had to sell them."),
 }
 

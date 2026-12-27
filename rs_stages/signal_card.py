@@ -46,7 +46,7 @@ UD_DISTRIBUTION = 0.7
 UD_HEAVY = 0.6
 EXTENSION_IDEAL = 20.0
 
-#: Presentation bands for how far price sits from the 30-week line. The guide
+#: Presentation bands for how far price sits from the 30-week MA. The guide
 #: calls +12% "normal range", +53% and +66% "extended", and +89% "very
 #: extended". "At the line" is added for crossings inside a couple of percent,
 #: where the label reads as a decisive move but the distance is a hair.
@@ -84,7 +84,7 @@ def rs_percentile_text(rs: Any) -> str:
 
 
 def extension_band(ext_pct: Any) -> tuple[str, str]:
-    """Return the (band name, tone) for extension above the 30-week line."""
+    """Return the (band name, tone) for extension above the 30-week MA."""
     value = _num(ext_pct)
     if not math.isfinite(value):
         return "unavailable", "neutral"
@@ -98,7 +98,7 @@ def volume_state(row: Any) -> str:
     """Describe accumulation using the locked U/D bands."""
     ud = _num(row.get("U_D"))
     if math.isnan(ud):
-        return "U/D unavailable"
+        return "Up/down volume unavailable"
     if ud < UD_HEAVY:
         return "heavy distribution"
     if ud < UD_DISTRIBUTION:
@@ -127,7 +127,7 @@ def wait_note(row: Any, action: Any) -> str:
         shortfall = RS_LEADERSHIP - rs
         reasons.append(f"RS {rs:.0f} (needs {RS_LEADERSHIP:.0f}, short by {shortfall:.0f})")
     if bool(row.get("Below_50DMA")):
-        reasons.append("below the 50-session average")
+        reasons.append("below the 50-DMA")
     return " · ".join(reasons)
 
 
@@ -153,7 +153,7 @@ def conflict_note(row: Any) -> str:
         )
     if stage == "Stage 2" and math.isfinite(ud) and ud < UD_DISTRIBUTION:
         return (
-            f"Price is above a rising 30-week line but U/D is {ud:.2f} — volume contradicts "
+            f"Price is above a rising 30-week MA but up/down volume is {ud:.2f} — volume contradicts "
             "the price stage. In our tests such stocks did no worse afterwards, so it is a "
             "caution and does not change the Action."
         )
@@ -176,7 +176,7 @@ def caution_note(row: Any) -> str:
     band, _ = extension_band(ext)
     if band == "very extended":
         return (
-            f"Extension {ext:+.0f}% — very far above the 30-week line. The signal may be valid "
+            f"Extension {ext:+.0f}% — very far above the 30-week MA. The signal may be valid "
             "but the drop back to the line is large, so size very small. Extended leaders did no "
             "worse than others in our tests, so this is a sizing warning, not a WAIT."
         )
@@ -187,7 +187,7 @@ def caution_note(row: Any) -> str:
         )
     if band == "at the line":
         return (
-            f"Extension {ext:+.1f}% — price is sitting on the 30-week line. A crossing this "
+            f"Extension {ext:+.1f}% — price is sitting on the 30-week MA. A crossing this "
             "narrow can reverse on a single session."
         )
     return ""
@@ -198,7 +198,7 @@ def weinstein_line(row: Any) -> str:
     stage = _stage(row.get("Stage"))
     parts: list[str] = []
     if stage == "Stage 2":
-        parts.append("Weinstein: price above a rising 30-week line is Stage 2")
+        parts.append("Weinstein: price above a rising 30-week MA is Stage 2")
     elif stage == "Stage 4":
         parts.append("Weinstein: never hold Stage 4")
     elif stage == "Stage 3":
@@ -211,12 +211,12 @@ def weinstein_line(row: Any) -> str:
 def weinstein_checklist(row: Any) -> list[tuple[str, bool]]:
     """Weinstein's own tests for a buy, and nobody else's.
 
-    The 10-week line and the RS rank are not here: they belong to the trend-health
+    The 10-week MA and the RS rank are not here: they belong to the trend-health
     count, which is ours. Newer fields appear only when the snapshot carries them.
     """
     items = [
-        ("Close is above the 30-week line", bool(row.get("Above_MA_30W"))),
-        ("30-week line is rising", bool(row.get("MA_30W_Rising"))),
+        ("Close is above the 30-week MA", bool(row.get("Above_MA_30W"))),
+        ("30-week MA is rising", bool(row.get("MA_30W_Rising"))),
     ]
     if "Mansfield_RS" in row.index:
         items.append(("Mansfield relative strength is above zero", _num(row.get("Mansfield_RS")) > 0))
@@ -247,7 +247,7 @@ def oneil_line(row: Any) -> str:
         parts.append("O'Neil: broke out of its base on heavy volume")
     if bool(row.get("RS_Line_NH_Before_Price")):
         parts.append(
-            "O'Neil: the relative-strength line turning up before price is the leading tell"
+            "O'Neil: the RS line at a new high before price is an early sign of leadership"
         )
     return " · ".join(parts)
 
@@ -257,7 +257,7 @@ def minervini_line(row: Any) -> str:
     parts: list[str] = []
     if bool(row.get("VCP_Setup")):
         parts.append(
-            "Minervini: a contracting range on drying volume is the base tightening before a move"
+            "Minervini: a contracting range on drying volume is a volatility contraction pattern (VCP)"
         )
     if bool(row.get("Trend_Template_Pass")):
         parts.append(
@@ -283,16 +283,16 @@ def oneil_checklist(row: Any) -> list[tuple[str, bool]]:
     ud = _num(row.get("U_D"))
     items = [
         ("Relative strength 80 or better (leadership)", math.isfinite(rs) and rs >= RS_LEADERSHIP),
-        ("Volume above 1.5× confirms a breakout", math.isfinite(vol) and vol > VOLUME_BREAKOUT),
+        ("Relative volume above 1.5× confirms a breakout", math.isfinite(vol) and vol > VOLUME_BREAKOUT),
         ("Up/down volume above 1.3 confirms accumulation (IBD's own mark is 1.0)", ud > UD_CONFIRM),
     ]
     if "In_Buy_Range" in row.index:
         items.append(("Within 5% above a pivot broken in the last 10 sessions", bool(row.get("In_Buy_Range"))))
     if "RS_Line_At_High" in row.index:
-        items.append(("Relative-strength line at a 52-week high", bool(row.get("RS_Line_At_High"))))
+        items.append(("RS line at a 52-week high", bool(row.get("RS_Line_At_High"))))
     if "RS_Line_NH_Before_Price" in row.index:
         items.append(
-            ("Relative strength leading price out of the base", bool(row.get("RS_Line_NH_Before_Price")))
+            ("RS line at a new high before price", bool(row.get("RS_Line_NH_Before_Price")))
         )
     return items
 
@@ -324,7 +324,7 @@ def signal_rows(row: Any) -> list[SignalRow]:
             stage or "—",
             "Stage 2 required to buy",
             "met" if stage == "Stage 2" else "unmet",
-            "Price above a rising 30-week line" if stage == "Stage 2" else "Not an entry condition",
+            "Price above a rising 30-week MA" if stage == "Stage 2" else "Not an entry condition",
         ),
         SignalRow(
             "Relative strength",
@@ -334,14 +334,14 @@ def signal_rows(row: Any) -> list[SignalRow]:
             rs_percentile_text(rs),
         ),
         SignalRow(
-            "Volume ratio",
+            "Relative volume",
             num(vol, "×"),
             f"> {VOLUME_BREAKOUT}× confirms a breakout",
             "met" if not math.isnan(vol) and vol > VOLUME_BREAKOUT else "unmet",
             "Latest session against the prior-50 baseline",
         ),
         SignalRow(
-            "U/D ratio",
+            "Up/down volume",
             num(ud),
             f"> {UD_CONFIRM} confirms accumulation",
             "met"
@@ -359,7 +359,7 @@ def signal_rows(row: Any) -> list[SignalRow]:
             extension_band(ext)[0].capitalize(),
         ),
         SignalRow(
-            "30-week slope",
+            "30-week MA slope",
             num(slope, "%", 2),
             "> 0% means the line is rising",
             "met" if math.isfinite(slope) and slope > 0 else "unmet",
@@ -381,7 +381,7 @@ def signal_rows(row: Any) -> list[SignalRow]:
         rows.append(
             SignalRow(
                 "Base pivot",
-                "Through it" if to_pivot < 0 else f"{to_pivot:.1f}% below",
+                "Above it" if to_pivot < 0 else f"{to_pivot:.1f}% below",
                 "a close above the prior 50-session high",
                 "met" if to_pivot < 0 else "unmet",
                 "One of the three parts of a breakout, with Stage 2 and volume",

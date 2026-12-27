@@ -80,10 +80,10 @@ def action_reason(row: Any, action: str) -> str:
     if action == "HOLD":
         if rs < 80:
             return lead + f"the trend is up, but buying needs RS 80, short by {80.0 - rs:.0f}."
-        return lead + "a leader, but the close is below its 50-session average, so hold and do not add."
+        return lead + "a leader, but the close is below its 50-DMA, so hold and do not add."
     if action == "BUY★":
         return lead + "a leader within 5% of the pivot it broke out of in the last 10 sessions."
-    return lead + "a leader above its 50-session average. No recent breakout is in buy range."
+    return lead + "a leader above its 50-DMA. No recent breakout is in buy range."
 
 
 def with_actions(frame):

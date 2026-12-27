@@ -778,3 +778,8 @@ which moved the result by 2.8%. With the longer history and the same review week
 ### D-2.6.4 — "Without the Nifty 100" dropped before it started
 
 The owner decided it is not needed: on the Total Market the gain was about 1 point a year. Nothing had been recorded for it. The research stays in docs/research/NO_LARGE_CAPS_TEST_2026-12-27.md.
+
+### D-2.6.5 — Standard investment terms
+
+The owner asked for the words other investment sites use, the same on every page. docs/UI_SPEC.md has the table; `tests/test_terminology.py` stops the old words coming back. No calculation changed.
+RS leading price (now "RS line new high before price") was searched again for its holding period and exits (docs/research/RS_LEADING_RESULTS_2026-12-27.md). The owner decided not to follow it live.

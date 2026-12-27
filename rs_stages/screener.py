@@ -50,10 +50,10 @@ TREND_COLUMNS = ("Close", "MA_10W", "MA_30W", "Volume")
 #: The five trend-health conditions, in display order. Each is a locked field or
 #: a strict comparison between locked fields; none introduces new methodology.
 TREND_HEALTH_CONDITIONS = (
-    ("Above_MA_30W", "Close is above the 30-week line"),
-    ("MA_30W_Rising", "30-week line is rising"),
-    ("MA10W_Above_MA30W", "10-week line is above the 30-week line"),
-    ("Above_MA_10W", "Close is above the 10-week line"),
+    ("Above_MA_30W", "Close is above the 30-week MA"),
+    ("MA_30W_Rising", "30-week MA is rising"),
+    ("MA10W_Above_MA30W", "10-week MA is above the 30-week MA"),
+    ("Above_MA_10W", "Close is above the 10-week MA"),
     ("RS_Not_Lagging", "Relative strength is not lagging (RS ≥ 50)"),
 )
 
@@ -63,11 +63,11 @@ TREND_HEALTH_CONDITIONS = (
 #: provisional in the UI, not retuned or replaced here. See DECISION_LOG
 #: D-2.2.2 and FORMULAS.md's "Trend template" section for the exact values.
 TREND_TEMPLATE_CONDITIONS = (
-    ("TT1_Above_150_200", "Close is above the 150- and 200-session averages"),
-    ("TT2_150_Above_200", "150-session average is above the 200-session average"),
-    ("TT3_200_Rising", "200-session average is rising"),
-    ("TT4_50_Above_150_200", "50-session average is above the 150- and 200-session averages"),
-    ("TT5_Above_50", "Close is above the 50-session average"),
+    ("TT1_Above_150_200", "Close is above the 150-DMA and 200-DMA"),
+    ("TT2_150_Above_200", "150-DMA is above the 200-DMA"),
+    ("TT3_200_Rising", "200-DMA is rising"),
+    ("TT4_50_Above_150_200", "50-DMA is above the 150-DMA and 200-DMA"),
+    ("TT5_Above_50", "Close is above the 50-DMA"),
     ("TT6_Above_52W_Low", "At least 30% above the 52-week low — provisional threshold"),
     ("TT7_Near_52W_High", "Within 25% of the 52-week high — provisional threshold"),
     ("TT8_RS", "Relative strength is 70 or better — provisional threshold"),
@@ -123,7 +123,7 @@ def _analyze_symbol(
         row["Stage"] = None
 
     # 10-calendar-week MA — locked-spec v2.1. Same calendar-window construction
-    # as the 30-week line so the two are directly comparable.
+    # as the 30-week MA so the two are directly comparable.
     try:
         ma_10w_full = ma_10w_series(close.loc[:t])
         row["MA_10W"] = float(ma_10w_full.loc[t])
@@ -177,7 +177,7 @@ def _analyze_symbol(
         row["SMA_50"] = np.nan
         row["Below_50DMA"] = False
 
-    # Ext_Pct is the displayed extension above the 30-week line. The locked
+    # Ext_Pct is the displayed extension above the 30-week MA. The locked
     # Extended_20Pct condition keeps its specified form (Close > 1.20 × MA_30W)
     # rather than being re-derived from Ext_Pct: the two are algebraically
     # equivalent but not bit-identical in floating point, and the locked
@@ -439,7 +439,7 @@ def next_in_line(frame: pd.DataFrame) -> pd.DataFrame:
     """Stocks placed 21 to 90 by RS among those within 20% of their 52-week high.
 
     Places are counted over the whole frame, so filter after calling this, never
-    before. Rows not above the 30-week line keep their place but are left out.
+    before. Rows not above the 30-week MA keep their place but are left out.
     Adds ``RS_Place`` and returns the best place first. Ranking only: no Stage,
     RS or Action rule reads it.
     """

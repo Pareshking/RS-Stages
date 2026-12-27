@@ -57,26 +57,26 @@ def summary(track: pd.DataFrame) -> dict[str, pd.Series]:
     out = {}
     if len(track) > 1:
         out["1 day"] = (track.iloc[-1] / track.iloc[-2] - 1) * 100
-    for name, since in (("1 week", end - pd.Timedelta(days=7)), ("Month so far", end.replace(day=1) - pd.Timedelta(days=1)),
+    for name, since in (("1 week", end - pd.Timedelta(days=7)), ("MTD", end.replace(day=1) - pd.Timedelta(days=1)),
                         ("1 month", end - pd.DateOffset(months=1)), ("3 months", end - pd.DateOffset(months=3)),
-                        ("6 months", end - pd.DateOffset(months=6)), ("Year so far", end.replace(month=1, day=1) - pd.Timedelta(days=1)),
+                        ("6 months", end - pd.DateOffset(months=6)), ("YTD", end.replace(month=1, day=1) - pd.Timedelta(days=1)),
                         ("1 year", end - pd.DateOffset(years=1)), ("3 years", end - pd.DateOffset(years=3))):
         if since >= start:
             out[name] = (track.iloc[-1] / track.loc[:since].iloc[-1] - 1) * 100
-    out["Since the start"] = (track.iloc[-1] / track.iloc[0] - 1) * 100
+    out["Since inception"] = (track.iloc[-1] / track.iloc[0] - 1) * 100
     years = (end - start).days / 365.25
     if years >= 1:
-        out["A year, since the start"] = ((track.iloc[-1] / track.iloc[0]) ** (1 / years) - 1) * 100
+        out["CAGR"] = ((track.iloc[-1] / track.iloc[0]) ** (1 / years) - 1) * 100
     return out
 
 
 def falls(value: pd.Series) -> pd.Series:
-    """How far each day's value is below the highest so far, in %."""
+    """Drawdown: how far each day's value is below the highest so far, in %."""
     return (value / value.cummax() - 1) * 100
 
 
 def worst_fall(value: pd.Series) -> dict:
-    """The deepest fall: its size, its peak and low days, and the day the old peak was passed again (None if not yet)."""
+    """The max drawdown: its size, its peak and low days, and the day the old peak was passed again (None if not yet)."""
     down = falls(value)
     low = down.idxmin()
     peak = value[:low].idxmax()
@@ -86,7 +86,7 @@ def worst_fall(value: pd.Series) -> dict:
 
 
 def risk(track: pd.DataFrame, book: str, against: str) -> dict[str, float]:
-    """Yearly swing, beta and tracking error from daily returns. Empty before 20 sessions: too few to mean anything.
+    """Annualised volatility, beta and tracking error from daily returns. Empty before 20 sessions: too few to mean anything.
 
     The first day is left out: it holds the buying costs, not a market move."""
     r = track[[book, against]].pct_change().iloc[2:]
@@ -100,7 +100,7 @@ def risk(track: pd.DataFrame, book: str, against: str) -> dict[str, float]:
 
 
 def lead_check(track: pd.DataFrame, book: str, against: str) -> dict[str, float]:
-    """Is the lead larger than chance would give? Monthly leads, their average, and how many standard errors it is from zero."""
+    """Is the excess return larger than chance would give? Monthly excess returns, their average, and how many standard errors it is from zero."""
     months = by_period(track, "Monthly")
     lead = months[book] - months[against]
     n, spread = len(lead), lead.std()
@@ -111,7 +111,7 @@ def lead_check(track: pd.DataFrame, book: str, against: str) -> dict[str, float]
 
 
 def usual_range(past: pd.Series, sessions: int, low: float = 10, high: float = 90) -> tuple[float, float, float] | None:
-    """Low, middle and high return in % over every stretch of `sessions` days in a past test."""
+    """Low, middle and high return in % over every stretch of `sessions` days in a backtest."""
     if sessions < 1 or sessions * 2 > len(past):
         return None
     moves = (past.shift(-sessions) / past - 1).dropna() * 100

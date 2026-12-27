@@ -58,7 +58,7 @@ def _open():
 
 def test_the_section_tells_its_faults_and_not_its_rule():
     text = " ".join(m.value for m in _open().markdown)
-    for phrase in ("fell 36%", "lost 17% in 2025", "found by searching", "sorted by rs place"):
+    for phrase in ("max drawdown was 36%", "lost 17% in 2025", "found by searching", "sorted by rs rank"):
         assert phrase in text
     assert "weekly close below" not in text and "21st to 90th" not in text
 
@@ -71,12 +71,12 @@ def test_filters_do_not_renumber_the_places():
     toggle = [t for t in at.toggle if t.key == "setups_liquid"][0]
     toggle.set_value(True).run()
     assert not at.exception
-    assert "RS place" in whole
+    assert "RS rank" in whole
     published = pd.read_csv(Path(ENTRYPOINT).parent / "data" / "latest_research.csv")
     assert next_in_line(published)["RS_Place"].between(21, 90).all()
 
 
-@pytest.mark.parametrize("sort", ["Closest to breakout", "RS (high to low)"])
+@pytest.mark.parametrize("sort", ["Closest to pivot", "RS (high to low)"])
 def test_other_sorts_still_work(sort):
     at = _open()
     [s for s in at.selectbox if s.label == "Sort by"][0].set_value(sort).run()
