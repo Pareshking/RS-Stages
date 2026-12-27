@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from rs_stages import climb, live_test, signal_card
+from rs_stages import climb, live_test, record, signal_card
 from rs_stages.market import breadth_snapshot, industry_leadership
 from rs_stages.movers import rs_movers, transitions
 from rs_stages.quant import ma_10w_series, ma_30w_series
@@ -42,16 +42,18 @@ from rs_stages.ui.theme import (
 st.set_page_config(page_title="Surge · NSE stock strength", page_icon="📈", layout="wide", initial_sidebar_state="collapsed")
 st.markdown(theme.stylesheet(), unsafe_allow_html=True)
 
-VIEWS = ["Dashboard", "Setups", "Screener", "Industries", "Market", "Movers", "Stock", "Surge", "Surge portfolio", "Live test", "Methodology"]
+VIEWS = ["Dashboard", "Setups", "Screener", "Industries", "Market", "Movers", "Stock", "Track record", "Surge", "Surge portfolio", "Live test", "Methodology"]
 SECTIONS = {
     "Today": ["Dashboard"],
     "Stocks": ["Screener", "Setups"],
     "Market": ["Market", "Industries", "Movers"],
-    "Portfolios": ["Surge portfolio", "Surge", "Live test"],
+    "Portfolios": ["Track record", "Surge portfolio", "Surge", "Live test"],
     "Guide": ["Methodology"],
 }
 SECTION_OF = {view: section for section, views in SECTIONS.items() for view in views}
 #: Page names as shown. The keys are the addresses older links already use.
+#: Every paper portfolio with a record: key -> name.
+BOOKS = {"Surge": "Surge portfolio", "Surge weekly": "Surge, changed every week"} | {k: name for k, (name, _) in live_test.RULES.items()}
 #: Addresses used before the pages were renamed, so saved links still open.
 OLD_VIEWS = {"Clean Climb": "Surge", "Climb portfolio": "Surge portfolio"}
 PAGE_NAMES = {"Screener": "All stocks", "Market": "Overview", "Movers": "What changed", "Surge": "Surge scores"}
@@ -144,6 +146,8 @@ if state.get("_address") != _address():
     state["screener_industry"] = industry if industry in INDUSTRIES else "All"
     state["industry_pick"] = industry if industry in INDUSTRIES else "None"
     state["screener_stage"] = stage_display(stage) if stage in STAGE_ORDER else "All"
+    if ready_list in BOOKS:
+        state["record_book"] = ready_list
     state["screener_preset"] = ready_list if ready_list in ("BUY", "SELL") else "All"
 state.setdefault("symbol", _strongest())
 
@@ -349,7 +353,7 @@ def page_dashboard() -> None:
                 write(f'<div class="ws-h3">{title}</div>' + ui.bar_rows(part, low))
         note(f"The middle stock's relative strength, 1 to 99. Industries with fewer than {MIN_INDUSTRY} stocks are left out here.")
 
-    section("Paper portfolios", "See the portfolio", ui.query_href(view="Surge portfolio"))
+    section("Paper portfolios", "Track record", ui.query_href(view="Track record"))
     note(portfolio_line())
     _manual_trigger_control()
 
@@ -940,7 +944,7 @@ def page_live_test() -> None:
         note(f'<div style="margin-top:10px">As of {fmt_date(track.index[-1])}, day {len(track) - 1}. The middle 90 of 100 random 20-stock lists: '
              f'{now["random_5"] - 100:+.1f}% to {now["random_95"] - 100:+.1f}%. Lists are after buying and selling costs, so they start slightly below zero.</div>')
         if len(track) > 1:
-            section("Value of ₹100")
+            section("Value of ₹100", "Full track record", ui.query_href(view="Track record", list="S1"))
             draw([{"data": points(track, k), "name": k, "color": c} for k, c in colours.items()]
                  + [{"data": points(track, "universe"), "name": "All stocks", "color": charts.INK, "dashed": True}], "livetest", 340)
     section("The lists")
@@ -953,6 +957,217 @@ def page_live_test() -> None:
     note("S1 to S5 are the best of 3,886 rules tried, so some of their past record is certainly luck. S6 comes from a published paper. Each list is bought "
          "equally at the 28 Dec 2026 close and held unchanged to 31 Dec 2027. The lists share several stocks, so they will move together. Beating 95 of 100 random "
          "lists at the end would be encouraging, not proof: with six rules, one can get there by luck about one time in four.")
+
+
+# --- Track record -----------------------------------------------------------
+ALL, N500 = "All stocks equally", "Nifty 500"
+LIVE, PAST = "Live record", "Past test"
+SINCE = "28 Dec 2026"
+
+
+def records() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame | None]:
+    """(live Surge, live lists, past Surge) as daily values of 100, with the same line names everywhere."""
+    names = {"monthly": "Surge", "weekly": "Surge weekly", "all": ALL, "universe": ALL, "nifty500": N500}
+    data, lists = climb.load(), live_test.load()[1]
+    mine = pd.DataFrame() if data["track"] is None else data["track"].rename(columns=names)
+    lists = pd.DataFrame() if lists is None else record.with_start(lists.rename(columns=names)[[*live_test.RULES, ALL, N500]])
+    return mine, lists, None if data["past"] is None else data["past"].rename(columns=names)
+
+
+def points_ahead(value: float) -> str:
+    return ui.signed(f"{value:+.1f}", value)
+
+
+def period_name(day: pd.Timestamp, frequency: str, last: pd.Timestamp) -> str:
+    period = day.to_period(record.FREQUENCIES[frequency])
+    open_ = day == last and frequency not in ("Daily", "Weekly") and len(pd.bdate_range(day, period.end_time)) > 1
+    name = {
+        "Daily": fmt_date(day), "Weekly": f"Week to {fmt_date(day)}", "Monthly": f"{day:%b %Y}", "Quarterly": f"{period.start_time:%b}–{period.end_time:%b %Y}",
+        "Yearly": f"{day:%Y}", "Financial year": f"FY {period.start_time:%Y}-{period.end_time:%y}",
+    }[frequency]
+    return name + (", so far" if open_ else "")
+
+
+def standings(mine: pd.DataFrame, lists: pd.DataFrame) -> None:
+    """Every live portfolio on one table, each against all the stocks it could have picked."""
+    def line(frame: pd.DataFrame, column: str, name: str, against: str | None, link: str = "") -> list[str]:
+        got = record.summary(frame)
+        cell = lambda k: percent(got[k][column]) if k in got else theme.DASH  # noqa: E731
+        label = f'<a target="_self" href="{link}"><b>{ui.esc(name)}</b></a>' if link else ui.esc(name)
+        lead = points_ahead(got["Since the start"][column] - got["Since the start"][against]) if against else ""
+        return [label, cell("1 day"), cell("1 week"), cell("Month so far"), cell("3 months"), cell("Since the start"), lead, f"{record.worst_fall(frame[column])['fall']:.1f}%"]
+
+    rows = []
+    for frame, keys, group in ((mine, ("Surge", "Surge weekly"), "All 750 stocks Surge picks from, equally"), (lists, tuple(live_test.RULES), "All 1,042 stocks S1 to S6 pick from, equally")):
+        if len(frame) < 2:
+            continue
+        found = [line(frame, k, BOOKS[k] if k.startswith("Surge") else f"{k} · {BOOKS[k]}", ALL, ui.query_href(view="Track record", list=k)) for k in keys]
+        rows += found + [line(frame, ALL, group, None)]
+    if len(mine) > 1:
+        rows.append(line(mine, N500, "Nifty 500, without dividends", None))
+    write(ui.table([("Portfolio", False), ("1 day", True), ("1 week", True), ("This month", True), ("3 months", True), (f"Since {SINCE}", True), ("Lead", True), ("Largest fall", True)],
+                   rows, "All paper portfolios", hide=(2, 3, 4, 7), help=("", "", "", "", "", "", "Points ahead of all the stocks it could have picked, held equally")))
+
+
+def page_track_record() -> None:
+    mine, lists, past = records()
+    started = len(mine) > 1 or len(lists) > 1
+    heading("Track record", "How every paper portfolio is doing, against simply holding all the stocks it could have picked. No real money.")
+    if started:
+        standings(mine, lists)
+    else:
+        write(ui.missing_notice(f"The live record starts at the close on {SINCE}",
+                                "Every portfolio's value is then saved each evening and never changed afterwards. Until then you can look at how Surge did in the past test."))
+
+    write('<div style="height:18px"></div>')
+    state.setdefault("record_book", "Surge")
+    left, right = st.columns([5, 2], vertical_alignment="bottom")
+    book = left.segmented_control("Portfolio", list(BOOKS), key="record_book") or "Surge"
+    against = right.selectbox("Compare with", [ALL, N500], key="record_against")
+    live = mine if book.startswith("Surge") else lists
+    kind = LIVE
+    if book in ("Surge", "Surge weekly") and past is not None:
+        kind = st.segmented_control("Record", [LIVE, PAST], default=PAST if len(live) < 2 else LIVE, key="record_kind",
+                                    format_func=lambda k: f"Live, since {SINCE}" if k == LIVE else f"Past test, {past.index[0]:%b %Y} to {past.index[-1]:%b %Y}") or LIVE
+    track = live if kind == LIVE else past
+    if len(track) < 2:
+        write(ui.missing_notice(f"{BOOKS[book]}: nothing recorded yet", f"The first values appear on the evening of {SINCE}."))
+        return
+    _record_detail(track[[book, ALL, N500]], book, against, kind, past)
+
+
+def _record_detail(track: pd.DataFrame, book: str, against: str, kind: str, past: pd.DataFrame | None) -> None:
+    got, last, total = record.summary(track), track.index[-1], track.iloc[-1] - 100
+    lead, days = total[book] - total[against], len(track) - 1
+    since = SINCE if kind == LIVE else fmt_date(track.index[0])
+    name, other = BOOKS[book], "all stocks held equally" if against == ALL else "the Nifty 500"
+    section(f"{name}: {total[book]:+.1f}% since {since}")
+    note(f"{abs(lead):.1f} points {'ahead of' if lead >= 0 else 'behind'} {other}, after costs, before tax. Up to {fmt_date(last)}, {days:,} session{'s' if days != 1 else ''}."
+         + (" <b>This is a test on old prices, not a record.</b> The rule was chosen after seeing this history, so expect less from it." if kind == PAST else ""))
+    fall, their_fall = record.worst_fall(track[book]), record.worst_fall(track[against])
+    months = record.by_period(track, "Monthly")
+    yearly = got.get("A year, since the start")
+    write(ui.stat_row([
+        ui.stat_card("₹100 is now", f"₹{track[book].iloc[-1]:,.1f}", note=f"{other}: ₹{track[against].iloc[-1]:,.1f}"),
+        ui.stat_card("A year", f"{yearly[book]:+.1f}%", note=f"{other}: {yearly[against]:+.1f}%") if yearly is not None
+        else ui.stat_card("Latest day", f"{got['1 day'][book]:+.1f}%", note=f"{other}: {got['1 day'][against]:+.1f}%", tone="up" if got["1 day"][book] > 0 else "down"),
+        ui.stat_card("Months ahead", f"{int((months[book] > months[against]).sum())} of {len(months)}", note=f"of {other}"),
+        ui.stat_card("Largest fall", f"{fall['fall']:.1f}%", note=f"{other}: {their_fall['fall']:.1f}%"),
+        ui.stat_card("Below its peak now", f"{fall['now']:.1f}%", note=f"peak {fmt_date(track[book].idxmax())}"),
+    ]))
+
+    colours = {book: charts.SERIES[0], against: charts.INK}
+    down = pd.DataFrame({k: record.falls(track[k]) for k in colours})
+    section("Growth of ₹100, and falls from the peak")
+    draw([{"data": points(track, k), "name": k, "color": c, "unit": "₹", "digits": 1, "dashed": k == against} for k, c in colours.items()]
+         + [{"data": points(down, k), "name": f"{k}, below peak", "color": c, "unit": "%", "digits": 1, "dashed": k == against, "pane": 1} for k, c in colours.items()], "record", 440)
+    if fall["fall"] < 0:
+        back = f"and was made good by {fmt_date(fall['back'])}" if fall["back"] is not None else "and has not been made good yet"
+        note(f"The largest fall ran from {fmt_date(fall['peak'])} to {fmt_date(fall['low'])}, {back}.")
+
+    section("By period")
+    write(ui.table([("Period", False), (book, True), (against, True), ("Lead, points", True)],
+                   [[ui.esc(k), percent(v[book]), percent(v[against]), points_ahead(v[book] - v[against])] for k, v in got.items()], "Returns by period"))
+
+    section("Return record")
+    default = "Monthly" if len(months) > 3 else "Daily"
+    frequency = st.segmented_control("Show each", list(record.FREQUENCIES), default=default, key="record_frequency") or default
+    table = record.by_period(track, frequency)
+    ahead = table[book] - table[against]
+    bars = [{"time": f"{d:%Y-%m-%d}", "value": round(float(v), 2), "color": theme.STAGE_COLORS["Stage 2" if v >= 0 else "Stage 4"]} for d, v in ahead.tail(260).items()]
+    draw([{"data": bars, "name": f"Lead over {other}, points", "color": charts.INK, "bars": True, "digits": 1}], "leads", 220)
+    value = track[book].reindex(table.index)
+    shown = table.iloc[::-1]
+    write(ui.table([("Period", False), (book, True), (against, True), ("Lead, points", True), ("Value of ₹100", True)],
+                   [[period_name(d, frequency, last), percent(r[book]), percent(r[against]), points_ahead(r[book] - r[against]), f"{value[d]:,.1f}"] for d, r in shown.head(24).iterrows()],
+                   f"{frequency} returns", hide=(4,)))
+    if len(shown) > 24:
+        note(f"The latest 24 of {len(shown):,}. The file has them all.")
+    out = table[[book, against]].assign(Lead=ahead, Value=value).round(3)
+    write('<div style="height:10px"></div>')
+    slug = f"{book}-{kind}".lower().replace(" ", "-")
+    first, second, _ = st.columns([2, 2, 3])
+    first.download_button("Download these returns (CSV)", out.to_csv().encode(), file_name=f"{slug}-{frequency.lower().replace(' ', '-')}.csv", mime="text/csv", key="record_csv")
+    second.download_button("Download daily values (CSV)", track.round(4).to_csv(index_label="date").encode(), file_name=f"{slug}-values.csv", mime="text/csv", key="record_values")
+
+    section("Calendar")
+    view = st.segmented_control("Show", ["Portfolio", "Comparison", "Lead"], default="Portfolio", key="record_calendar") or "Portfolio"
+    grids = {k: record.calendar(track, k) for k in (book, against)}
+    write(ui.calendar_table({"Portfolio": grids[book], "Comparison": grids[against], "Lead": grids[book] - grids[against]}[view], f"Calendar returns, {view.lower()}"))
+
+    _record_risk(track, book, against, other, kind, past)
+    if kind == LIVE:
+        _record_stocks(book)
+    section("How it is recorded")
+    note("Each weekday evening, after the market closes, the day's values are added to files in this site's repository. A recorded day is never changed, and the file history shows "
+         "when each one was added. Prices are adjusted for splits; dividends are left out of Surge and the Nifty 500 and included in S1 to S6 and their comparison. S1 to S6 pay for buying and selling on the first day. "
+         "Every return above is worked out from those values.")
+
+
+def _record_risk(track: pd.DataFrame, book: str, against: str, other: str, kind: str, past: pd.DataFrame | None) -> None:
+    section("Skill or luck?")
+    check, days = record.lead_check(track, book, against), len(track) - 1
+    if check["months"] < 12:
+        text = f"Too early to say: {check['months']} month{'s' if check['months'] != 1 else ''} recorded, and fewer than 12 tell you almost nothing."
+        before = record.lead_check(past, book, against) if past is not None and book in past else {}
+        if before.get("needed", math.nan) == before.get("needed"):
+            text += (f" Even if it keeps the lead it had in the past test, it would take about {before['needed']} months of live results "
+                     "before luck became an unlikely explanation.")
+    else:
+        text = (f"Over {check['months']} months the lead averaged {check['average']:+.1f} points a month. "
+                + ("A lead this steady would rarely come from luck alone" if check["t"] >= 2 else "A lead this uneven can still come from luck")
+                + f" (it is {check['t']:.1f} times its margin of error; 2 is the usual bar)."
+                + (" But this rule was picked from many after seeing these years, so the test flatters it. Only the live record can settle it." if kind == PAST else ""))
+    note(text)
+    if kind == LIVE and past is not None and book in past:
+        band = record.usual_range(past[book], days)
+        if band:
+            now = track[book].iloc[-1] - 100
+            place = "inside" if band[0] <= now <= band[2] else "below" if now < band[0] else "above"
+            note(f"<b>On course?</b> After {days} session{'s' if days != 1 else ''}, the past test stood between {band[0]:+.1f}% and {band[2]:+.1f}% in 8 cases out of 10. "
+                 f"The live record is at {now:+.1f}%, {place} that range.")
+    if book in live_test.RULES:
+        rank = live_test.load()[1][f"{book}_rank"].iloc[-1]
+        note(f"<b>Against chance:</b> it is ahead of {rank:.0f} of 100 lists of the same size picked at random.")
+    numbers = record.risk(track, book, against)
+    if not numbers:
+        note("Swing and beta appear after 20 sessions.")
+        return
+    write(ui.fact_grid([
+        ("Yearly swing", f"{numbers['swing']:.0f}%"), ("Yearly swing of the comparison", f"{numbers['swing_other']:.0f}%"),
+        ("Move per 1% of the comparison", f"{numbers['beta']:.2f}%"), ("Usual gap over a year", f"{numbers['stray']:.0f} points"),
+        ("Worst day", f"{percent(numbers['worst_day'])} on {fmt_date(numbers['worst_day_on'])}"),
+    ]))
+
+
+def _record_stocks(book: str) -> None:
+    """Which stocks made the return, in points of the money put in."""
+    data = climb.load()
+    if book in live_test.RULES:
+        picks, _, grown = live_test.load()
+        made = None if grown is None else live_test.earned(picks, grown, book)
+    else:
+        key = "monthly" if book == "Surge" else "weekly"
+        made = None if data["diary"] is None else climb.earned(data["diary"], key)
+    if made is None or made.empty:
+        return
+    section("Which stocks made it")
+    note(f"Points of return each stock added, out of {made.sum():+.1f} in all" + (". Trading costs have their own line." if climb.COSTS in made else ", after costs."))
+    cell = lambda s: "Trading costs" if s == climb.COSTS else ui.symbol_cell(s, COMPANY.get(s))  # noqa: E731
+    best, worst = made[made > 0].head(6), made[made < 0].iloc[::-1].head(6)
+    for column, title, part in zip(st.columns(2, gap="large"), ("Helped most", "Hurt most"), (best, worst)):
+        with column:
+            write(f'<div class="ws-h3">{title}</div>' + (ui.table([("Stock", False), ("Points", True)], [[cell(s), ui.signed(f"{v:+.2f}", v)] for s, v in part.items()], title)
+                                                         if len(part) else '<div class="ws-note">None.</div>'))
+    if book not in live_test.RULES:
+        done = data["trades"][data["trades"]["book"] == key]
+        if len(done):
+            won, lost, held = done[done["gain"] > 0], done[done["gain"] <= 0], (done["sold"] - done["bought"]).dt.days
+            section("Closed trades")
+            write(ui.fact_grid([
+                ("Sold at a profit", f"{len(won)} of {len(done)}"), ("Average win", percent(won["gain"].mean() * 100) if len(won) else theme.DASH),
+                ("Average loss", percent(lost["gain"].mean() * 100) if len(lost) else theme.DASH), ("Held, middle trade", f"{held.median():.0f} days"),
+            ]))
 
 
 # --- Surge ------------------------------------------------------------------
@@ -1013,7 +1228,7 @@ def page_surge_portfolio() -> None:
         write(ui.stat_row(
             ui.stat_card(names[k], f"{now[k] - 100:+.1f}%", note=notes[k], swatch=colours[k], tone="up" if now[k] > 100 else "down" if now[k] < 100 else "")
             for k in names))
-        section("Value of ₹100")
+        section("Value of ₹100", "Full track record", ui.query_href(view="Track record", list="Surge"))
         draw([{"data": points(track, k), "name": names[k], "color": c, "dashed": k == "all"} for k, c in colours.items()], "climb", 340)
         fall = (track["monthly"] / track["monthly"].cummax() - 1).min() * 100
         note(f"As of {fmt_date(track.index[-1])}. Largest fall so far: {fall:.1f}%. Next review: week ending {fmt_date(climb.next_review(track.index[-1]))}.")
@@ -1222,6 +1437,7 @@ PAGES = {
     "Market": page_market,
     "Movers": page_movers,
     "Stock": page_stock,
+    "Track record": page_track_record,
     "Surge": page_surge_scores,
     "Surge portfolio": page_surge_portfolio,
     "Live test": page_live_test,

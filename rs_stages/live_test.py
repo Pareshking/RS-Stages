@@ -66,6 +66,14 @@ def stock_days(g: pd.DataFrame, picks: pd.DataFrame) -> pd.DataFrame:
     return g[sorted(set(picks["symbol"]))].round(5).rename_axis("date")
 
 
+def earned(picks: pd.DataFrame, grown: pd.Series, key: str) -> pd.Series:
+    """What each stock of one list added to the 100 put in, after buying and selling costs, largest first."""
+    rows = picks[picks["strategy"] == key]
+    cost = COST[rows["tier"]]
+    net = grown.reindex(rows["symbol"]).fillna(1.0).to_numpy() * (1 - cost) / (1 + cost) - 1
+    return pd.Series(100 * net / len(rows), rows["symbol"]).sort_values(ascending=False)
+
+
 def append(old: pd.DataFrame | None, new: pd.DataFrame) -> pd.DataFrame:
     """Add sessions after the last recorded one. Recorded days are never changed."""
     if old is None or old.empty:

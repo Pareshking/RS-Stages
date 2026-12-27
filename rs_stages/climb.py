@@ -18,6 +18,7 @@ STALE, MIN_COVERAGE = 5, 0.95
 ZONES = {"Strong surge": "#1E8E5A", "Steady surge": "#2D6CDF", "Weak surge": "#B5781A", "No surge": "#9aa1ac"}
 BOOKS = {"monthly": "Surge 20", "weekly": "Weekly version", "all": "All stocks held equally"}
 CASH = "(cash)"
+COSTS = "(costs)"
 
 
 def zone(score: float) -> str:
@@ -78,6 +79,11 @@ def choose(table: pd.DataFrame, book: str, held: set[str]) -> tuple[set[str], li
     return held & set(ok.index[:stay]), list(ok.index)
 
 
+def earned(diary: pd.DataFrame, book: str) -> pd.Series:
+    """What each stock added to the 100 put in, all days together, largest first."""
+    return diary[diary["book"] == book].groupby("symbol")["gain"].sum().drop(CASH, errors="ignore").sort_values(ascending=False)
+
+
 def begin() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Holdings, closed trades and daily values before the first purchase: 100 in cash each."""
     held = pd.DataFrame([dict(book=b, symbol=CASH, bought=START, amount=100.0, value=100.0) for b in BOOKS])
@@ -112,8 +118,11 @@ def _trade(rows: dict, cash: float, book: str, table: pd.DataFrame, price: pd.Se
 
 
 def advance(held: pd.DataFrame, trades: pd.DataFrame, track: pd.DataFrame, close: pd.DataFrame, index: pd.Series,
-            members: list[str]) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+            members: list[str], diary: list | None = None) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Add every session after the last recorded one. Recorded days are never changed.
+
+    `diary` collects what the two picking portfolios held each evening and what each stock earned that day, in the same rupees as
+    the track (100 put in). A day's gains, with the costs line, add up to that day's change.
 
     A stock's value is recomputed from its purchase day each time, so a split the provider corrects later heals itself."""
     close = complete(close, members)
@@ -122,18 +131,25 @@ def advance(held: pd.DataFrame, trades: pd.DataFrame, track: pd.DataFrame, close
     books = {b: {r.symbol: [r.bought, r.amount, r.value] for r in held[held.book == b].itertuples()} for b in BOOKS}
     cash = {b: rows.pop(CASH)[2] for b, rows in books.items()}
     sold, days = [], []
+    buying = next((d for d in close.index if friday(d) > friday(START)), None)     # the index starts when the portfolios buy
     for day in close.index[close.index > track.index[-1]]:
         before = close.index[close.index < day][-1]
         table = scores(close, before).reindex(members) if friday(before) < friday(day) else None
         now = {}
         for b, rows in books.items():
+            opened = {s: r[2] for s, r in rows.items()} | {CASH: cash[b]}
             for s, r in rows.items():
                 if s in px and r[0] in px.index and pd.notna(px.at[day, s]) and pd.notna(px.at[r[0], s]):
                     r[2] = r[1] * px.at[day, s] / px.at[r[0], s]
+            gain = {s: r[2] - opened[s] for s, r in rows.items()}
             if table is not None and (b == "weekly" or is_month_end_week(before)):
                 cash[b] = _trade(rows, cash[b], b, table, close.loc[day], day, sold)
             now[b] = cash[b] + sum(r[2] for r in rows.values())
-        now["nifty500"] = 100 * index[day] / index.asof(START)
+            if diary is not None and b != "all":
+                gain[COSTS] = now[b] - sum(opened.values()) - sum(gain.values())
+                value = {s: r[2] for s, r in rows.items()} | {CASH: cash[b]}
+                diary += [dict(date=day, book=b, symbol=s, value=value.get(s, 0.0), gain=gain.get(s, 0.0)) for s in [*dict.fromkeys([*value, *gain])]]
+        now["nifty500"] = 100.0 if buying is None or day <= buying else 100 * index[day] / index[buying]
         days.append(pd.Series(now, name=day))
     if not days:
         return held, trades, track
@@ -144,8 +160,9 @@ def advance(held: pd.DataFrame, trades: pd.DataFrame, track: pd.DataFrame, close
 
 
 def load(root: Path = ROOT) -> dict[str, pd.DataFrame | None]:
-    dates = {"holdings": ["bought"], "trades": ["bought", "sold"], "scores": ["week"]}
+    dates = {"holdings": ["bought"], "trades": ["bought", "sold"], "scores": ["week"], "diary": ["date"]}
     out = {k: pd.read_csv(root / f"{k}.csv", parse_dates=d) if (root / f"{k}.csv").exists() else None for k, d in dates.items()}
-    path = root / "track.csv"
-    out["track"] = pd.read_csv(path, index_col=0, parse_dates=True) if path.exists() else None
+    for name in ("track", "past"):
+        path = root / f"{name}.csv"
+        out[name] = pd.read_csv(path, index_col=0, parse_dates=True) if path.exists() else None
     return out

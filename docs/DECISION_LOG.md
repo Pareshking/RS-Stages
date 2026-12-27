@@ -734,3 +734,10 @@ and Setups described as stocks that had not moved. `tests/test_site_wording.py` 
 Clean Climb is renamed Surge at the owner's request. The module `climb.py` and folder `clean_climb/` keep their names; old addresses redirect.
 
 The site itself is also named Surge, with "By Paresh Patel" beneath it. The repository, package and published file names stay RS-Stages.
+
+### D-2.5.1 — A track record page
+
+The owner asked how the paper portfolios are to be followed, with their own momentum site's portfolio page as the example. Values were already saved
+daily; nothing showed them by period. `rs_stages/record.py` works out every return from the saved values. A diary of holdings and daily gains per stock
+is saved from the first session, because what was held on a past day could otherwise only be rebuilt. The past test is shown apart from the live record.
+The Nifty 500 line now starts at the buying close; it had started one session earlier than the portfolios.
