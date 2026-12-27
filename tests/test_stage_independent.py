@@ -12,18 +12,13 @@ def _reference_ma(close: pd.Series, end: pd.Timestamp) -> float:
     return float(window.mean())
 
 
-def _reference_stage(close: float, ma: float, slope: float) -> str:
-    if not all(np.isfinite(float(value)) for value in (close, ma, slope)):
-        raise ValueError("missing stage input")
-    above = close > ma
-    rising = slope > 0.0
-    if above and rising:
-        return "Stage 2 — Advancing"
-    if above and not rising:
-        return "Stage 3 — Topping"
-    if not above and not rising:
-        return "Stage 4 — Declining"
-    return "Stage 1 — Basing"
+def _reference_stage(close: float, ma: float, slope: float, came_from: str | None):
+    above, rising = close > ma, slope > 0.0
+    if above == rising:
+        return "Stage 2 — Advancing" if above else "Stage 4 — Declining"
+    if came_from is None:
+        return None
+    return "Stage 3 — Topping" if came_from.startswith("Stage 2") else "Stage 1 — Basing"
 
 
 def test_30w_ma_matches_independent_calendar_window():
@@ -57,7 +52,8 @@ def test_stage_truth_table_including_strict_boundaries():
         (99.0, 99.0, 0.0),
     ]
     for close, ma, slope in cases:
-        assert classify_stage(close, ma, slope) == _reference_stage(close, ma, slope)
+        for last in (None, "Stage 2 — Advancing", "Stage 4 — Declining"):
+            assert classify_stage(close, ma, slope, last) == _reference_stage(close, ma, slope, last)
 
 
 @pytest.mark.parametrize(

@@ -50,7 +50,7 @@ def test_transition_groups_contain_only_symbols_that_actually_changed():
     groups = transitions(CURRENT, PREVIOUS)
     assert list(groups["Entered Stage 2 — Advancing"]["rows"]["Symbol"]) == ["A"]
     assert list(groups["Left Stage 2 — Advancing"]["rows"]["Symbol"]) == ["B"]
-    assert list(groups["New breakout setup"]["rows"]["Symbol"]) == ["A"]
+    assert list(groups["New breakout"]["rows"]["Symbol"]) == ["A"]
     assert list(groups["Reclaimed the 10-week line"]["rows"]["Symbol"]) == ["A"]
     assert list(groups["Lost the 10-week line"]["rows"]["Symbol"]) == ["B"]
     # C changed nothing and must not appear anywhere.
@@ -71,7 +71,7 @@ def test_a_field_missing_from_either_snapshot_produces_no_transition():
     assert "Reclaimed the 10-week line" not in groups
     assert "Lost the 10-week line" not in groups
     # Fields present on both sides still diff normally.
-    assert "New breakout setup" in groups
+    assert "New breakout" in groups
 
 
 def test_symbols_absent_from_either_snapshot_are_ignored():

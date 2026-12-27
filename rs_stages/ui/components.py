@@ -495,7 +495,7 @@ def _cell(key: str, row: pd.Series, trend: Sequence[float] | None) -> str:
         value = to_float(row.get("Pct_To_Pivot"))
         if math.isnan(value):
             return f'<span style="color:var(--faint)">{DASH}</span>'
-        if value <= 0:
+        if value < 0:
             return f'<span class="num" style="color:{POSITIVE};font-weight:600">through</span>'
         color = POSITIVE if value <= 3.0 else "var(--sub)"
         return f'<span class="num" style="color:{color};font-weight:600">+{value:.1f}%</span>'

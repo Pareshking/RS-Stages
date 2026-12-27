@@ -36,7 +36,7 @@ Create controlled datasets with manually known answers for:
 9. 3% near-high test.
 10. Prior-50-session volume baseline and shift.
 11. Up/down volume classification.
-12. 20-session U/D ratio.
+12. 50-session U/D ratio.
 13. Zero denominator cases.
 14. Breakout and Breakout Confirmed precedence.
 15. Liquidity filter isolation.

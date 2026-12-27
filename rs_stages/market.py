@@ -36,20 +36,24 @@ def _stage_labels(frame: pd.DataFrame) -> pd.Series:
 def above_ma_30w(frame: pd.DataFrame) -> pd.Series:
     """Boolean series for 'close is above the 30-week line'.
 
-    When the snapshot carries the explicit field it is used directly. Otherwise
-    the value is read from Stage, which is not an inference: the locked
-    classification defines Stage 2 and Stage 3 as exactly ``Close > MA_30W`` and
-    Stage 1 and Stage 4 as exactly ``Close <= MA_30W``. A stock whose Stage could
-    not be classified is neither above nor below, and is excluded from the
-    denominator by :func:`classified_count`.
+    Never read from Stage: Stages 1 and 3 can each be on either side of the line.
     """
     if "Above_MA_30W" in frame.columns:
         return frame["Above_MA_30W"].fillna(False).astype(bool)
-    return _stage_labels(frame).isin(["Stage 2", "Stage 3"])
+    return pd.Series(False, index=frame.index)
+
+
+def measured_30w(frame: pd.DataFrame) -> pd.Series:
+    """Stocks that have a 30-week line: the denominator for participation."""
+    if "Above_MA_30W" not in frame.columns:
+        return pd.Series(False, index=frame.index)
+    if "MA_30W" in frame.columns:
+        return frame["MA_30W"].notna()
+    return _stage_labels(frame).isin(["Stage 1", "Stage 2", "Stage 3", "Stage 4"])
 
 
 def classified_count(frame: pd.DataFrame) -> int:
-    """Stocks with a usable Stage — the honest denominator for participation."""
+    """Stocks with a usable Stage."""
     return int(_stage_labels(frame).isin(["Stage 1", "Stage 2", "Stage 3", "Stage 4"]).sum())
 
 
@@ -81,10 +85,10 @@ def breadth_snapshot(frame: pd.DataFrame) -> dict:
     above_10w = _count(frame, "Above_MA_10W")
     has_10w = "Above_MA_10W" in frame.columns
 
-    # Participation is measured against the stocks that could actually be
-    # classified, so insufficient history dilutes neither numerator nor
-    # denominator.
-    pct_30w = _share(above_30w, classified)
+    # Participation is measured against the stocks that have the line, so
+    # insufficient history dilutes neither numerator nor denominator.
+    measured = int(measured_30w(frame).sum())
+    pct_30w = _share(above_30w, measured)
     label, description = regime_label(pct_30w)
 
     out = {
@@ -93,10 +97,11 @@ def breadth_snapshot(frame: pd.DataFrame) -> dict:
         "above_ma_30w": above_30w,
         "above_ma_10w": above_10w,
         "pct_above_ma_30w": pct_30w,
-        "pct_above_ma_10w": _share(above_10w, classified) if has_10w else float("nan"),
+        "pct_above_ma_10w": _share(above_10w, measured or classified) if has_10w else float("nan"),
         "near_52w_high": _count(frame, "Near_52W_High"),
         "breakout": _count(frame, "Breakout"),
         "breakout_confirmed": _count(frame, "Breakout_Confirmed"),
+        "in_buy_range": _count(frame, "In_Buy_Range"),
         "distribution": _count(frame, "Distribution"),
         "regime": label,
         "regime_description": description,
@@ -104,7 +109,6 @@ def breadth_snapshot(frame: pd.DataFrame) -> dict:
             f"Stage {n}": int((stage == f"Stage {n}").sum()) for n in (1, 2, 3, 4)
         },
         "has_ma_10w": has_10w,
-        "above_ma_30w_source": "field" if "Above_MA_30W" in frame.columns else "stage",
     }
     if "RS_Score" in frame.columns:
         rs = pd.to_numeric(frame["RS_Score"], errors="coerce")
@@ -212,14 +216,9 @@ def industry_leadership(frame: pd.DataFrame, industry_column: str = "Industry") 
         if source in work.columns:
             flags = work[source].fillna(False).astype(bool)
             out[name] = flags.groupby(work[industry_column]).sum().astype(int)
-    classified_by_industry = (
-        _stage_labels(work)
-        .isin(["Stage 1", "Stage 2", "Stage 3", "Stage 4"])
-        .groupby(work[industry_column])
-        .sum()
-    )
+    measured_by_industry = measured_30w(work).groupby(work[industry_column]).sum()
     out["Participation_Pct"] = np.where(
-        classified_by_industry > 0, out["Participation"] / classified_by_industry * 100.0, np.nan
+        measured_by_industry > 0, out["Participation"] / measured_by_industry * 100.0, np.nan
     )
     out = out.reset_index().rename(columns={industry_column: "Industry"})
     return out.sort_values(["Median_RS", "Stocks"], ascending=[False, False]).reset_index(drop=True)

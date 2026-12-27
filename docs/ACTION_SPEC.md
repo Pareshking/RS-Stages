@@ -1,6 +1,6 @@
 # RS-Stages — Production Action Specification
 
-**Status:** LOCKED — v2.0 action layer  
+**Status:** LOCKED — v2.4 action layer  
 **Date:** 2026-08-24  
 **Authority:** `docs/NSE_SIGNAL_INTERPRETATION_GUIDE.md`
 
@@ -12,37 +12,27 @@ The production vocabulary is:
 
 `BUY★`, `BUY`, `HOLD`, `WAIT`, `WATCH★`, `WATCH`, `REDUCE`, `SELL`, `AVOID`.
 
-The star means the strongest version of the corresponding setup; it is not a probability or performance claim.
+The star marks RS 80+ on WATCH and a nearby pivot on BUY. It is not a performance claim: in the tests BUY★ did not clearly beat BUY.
 
 ## 2. Precedence
 
 1. Stage 4 → `SELL`.
-2. Stage 3 → `SELL` when RS < 50; otherwise `REDUCE`.
+2. Stage 3 → `HOLD` when RS ≥ 80; `SELL` when RS < 50; otherwise `REDUCE`.
 3. Stage 1 → `WATCH★` when RS ≥ 80; `WATCH` when RS 50–79; `AVOID` when RS < 50.
-4. Stage 2 → evaluate distribution, RS band, timing warnings and breakout state.
+4. No stage or no RS → `WAIT` (`REDUCE` in Stage 3, `AVOID` in Stage 1).
+5. Stage 2 → RS band, then the 50-session average, then buy range.
 
 Stage therefore has precedence over RS when the two conflict.
 
 ## 3. Stage 2 rules
 
-For RS ≥ 80:
+- RS ≥ 80 and Close < SMA50 → `HOLD`.
+- RS ≥ 80 and in buy range → `BUY★`.
+- RS ≥ 80 otherwise → `BUY`.
+- RS 50–79 → `HOLD`.
+- RS < 50 → `WAIT`.
 
-- Distribution (`U/D < 0.7`) → `REDUCE`.
-- Extension >20% above the 30W MA → `WAIT`.
-- Below 50DMA → `WAIT`.
-- Confirmed breakout → `BUY★`.
-- Breakout setup without confirmation → `BUY`.
-- Otherwise → `HOLD`.
-
-For RS 50–79:
-
-- Distribution → `REDUCE`.
-- Breakout/pullback without leadership → `WAIT`.
-- Otherwise accumulating/holding → `HOLD`.
-
-For RS < 50:
-
-- `WAIT`.
+Distribution and extension are shown as cautions and change no Action. Evidence: `docs/research/FORMULA_AUDIT_RESULTS_2026-12-27.md`.
 
 ## 4. Operational definitions
 
@@ -55,8 +45,7 @@ These definitions convert the guide's directly stated practical conditions into 
 - **Heavy distribution:** U/D < 0.6.
 - **Extended >20%:** latest Close > 1.20 × latest 30-calendar-week MA.
 - **50DMA:** 50 completed-session simple moving average of Close; `Below_50DMA` is Close < SMA50.
-- **Breakout:** existing locked breakout field.
-- **Breakout Confirmed:** existing locked confirmed-breakout field.
+- **Breakout, Breakout Confirmed, buy range:** LOCKED_SPEC section 9.
 
 The project does not fabricate a pullback/volume-drying state unless a separately validated quantitative field exists. This prevents the Action layer from inventing evidence.
 
@@ -73,6 +62,7 @@ Every stock Action must expose:
 - U/D and distribution state
 - Breakout
 - Breakout Confirmed
+- Buy range
 - 50DMA state
 - Extension state
 - exact Action reason

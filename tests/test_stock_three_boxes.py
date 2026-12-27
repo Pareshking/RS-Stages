@@ -28,7 +28,7 @@ def _wait_symbol() -> str | None:
     research = pd.read_csv(RESEARCH_PATH)
     if "Action" not in research.columns:
         return None
-    match = research.loc[research["Action"] == "WAIT", "Symbol"]
+    match = research.loc[research["Action"].isin(["WAIT", "WATCH"]), "Symbol"]
     return None if match.empty else str(match.iloc[0])
 
 

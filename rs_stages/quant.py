@@ -140,20 +140,49 @@ def ma_slope_pct(ma: pd.Series, end: pd.Timestamp, sessions: int = 10) -> float:
     return (float(s.iloc[pos]) / prior - 1.0) * 100.0
 
 
-def classify_stage(close: float, ma: float, slope_pct: float) -> str:
-    """Classify the locked 30W-MA stage using strict comparisons."""
+STAGE_1, STAGE_2, STAGE_3, STAGE_4 = (
+    "Stage 1 — Basing", "Stage 2 — Advancing", "Stage 3 — Topping", "Stage 4 — Declining",
+)
+
+
+def classify_stage(
+    close: float, ma: float, slope_pct: float, last_trend: str | None = None
+) -> str | None:
+    """§6 — the stage, from the 30-week line and the trend the stock last held.
+
+    Stage 2 is a close above a rising line; Stage 4 a close at or below a line that
+    is not rising. In between, one half of the picture has turned and the other has
+    not, and the same picture appears on the way down and on the way up. What tells
+    them apart is ``last_trend``, the last Stage 2 or Stage 4 before this session:
+    after an advance it is Stage 3, after a decline Stage 1. With no earlier trend
+    in the history the stage is unknown, and None is returned.
+    """
     values = (close, ma, slope_pct)
     if not all(np.isfinite(float(value)) for value in values):
         raise ValueError("Stage classification requires finite Close, MA and slope")
     above = close > ma
     rising = slope_pct > 0.0
     if above and rising:
-        return "Stage 2 — Advancing"
-    if above and not rising:
-        return "Stage 3 — Topping"
+        return STAGE_2
     if not above and not rising:
-        return "Stage 4 — Declining"
-    return "Stage 1 — Basing"
+        return STAGE_4
+    return {STAGE_2: STAGE_3, STAGE_4: STAGE_1}.get(last_trend)
+
+
+def stage_series(close: pd.Series, ma: pd.Series, sessions: int = 10) -> pd.Series:
+    """The stage at every session that has a line and a slope, oldest first."""
+    line = ma.sort_index().dropna()
+    slope = (line / line.shift(sessions) - 1.0) * 100.0
+    price = close.sort_index().astype(float).reindex(line.index)
+    out: dict[pd.Timestamp, str | None] = {}
+    last_trend = None
+    for stamp, c, m, s in zip(line.index, price, line, slope):
+        if not (np.isfinite(c) and np.isfinite(s)):
+            continue
+        out[stamp] = classify_stage(c, m, s, last_trend)
+        if out[stamp] in (STAGE_2, STAGE_4):
+            last_trend = out[stamp]
+    return pd.Series(out, dtype=object)
 
 
 def high_52w(close_high: pd.Series, end: pd.Timestamp, min_sessions: int = 200) -> float:
@@ -199,18 +228,21 @@ def volume_ratio(volume: pd.Series, end: pd.Timestamp) -> float:
     return float(v.iloc[pos]) / baseline
 
 
+#: §8 — O'Neil's up/down volume runs over fifty sessions, about ten weeks.
+UD_SESSIONS = 50
+
+
 def up_down_ratio(close: pd.Series, volume: pd.Series, end: pd.Timestamp) -> float:
-    """20-session U/D ending at the latest completed session."""
+    """§8 — up-day volume over down-day volume, 50 sessions ending at ``end``."""
     c, v = close.sort_index().align(volume.sort_index(), join="inner")
     c, v = c.astype(float), v.astype(float)
     pos = c.index.searchsorted(pd.Timestamp(end), side="right") - 1
-    if pos < 20:
-        raise ValueError("Insufficient history for 20-session U/D")
+    if pos < UD_SESSIONS:
+        raise ValueError(f"Insufficient history for {UD_SESSIONS}-session U/D")
     delta = c.diff()
-    up = v.where(delta > 0, 0.0)
-    down = v.where(delta < 0, 0.0)
-    up_sum = float(up.iloc[pos - 19 : pos + 1].sum())
-    down_sum = float(down.iloc[pos - 19 : pos + 1].sum())
+    window = slice(pos + 1 - UD_SESSIONS, pos + 1)
+    up_sum = float(v.where(delta > 0, 0.0).iloc[window].sum())
+    down_sum = float(v.where(delta < 0, 0.0).iloc[window].sum())
     if down_sum == 0:
         return np.inf if up_sum > 0 else np.nan
     return up_sum / down_sum
@@ -231,12 +263,55 @@ def ud_classification(ud: float) -> str:
     return "Strong Accumulation"
 
 
-def breakout(stage: str, close: float, high52: float, vol_ratio: float) -> bool:
-    return stage == "Stage 2 — Advancing" and near_52w_high(close, high52) and vol_ratio > 1.5
+#: §9 — a breakout counts for ten sessions, and its buy range is the pivot to 5% past it.
+BREAKOUT_VOLUME_RATIO = 1.5
+BREAKOUT_RECENT_SESSIONS = 10
+BUY_RANGE_PCT = 5.0
 
 
-def breakout_confirmed(stage: str, close: float, high52: float, vol_ratio: float, ud: float) -> bool:
-    return breakout(stage, close, high52, vol_ratio) and ud > 1.3
+def breakout(stage: str | None, close: float, pivot: float, vol_ratio: float) -> bool:
+    """§9 — in Stage 2, a close above the pivot on heavy volume.
+
+    The pivot is the highest high of the 50 sessions before this one (§10.6).
+    """
+    return bool(stage == STAGE_2 and close > pivot and vol_ratio > BREAKOUT_VOLUME_RATIO)
+
+
+def breakout_confirmed(
+    stage: str | None, close: float, pivot: float, vol_ratio: float, ud: float
+) -> bool:
+    return breakout(stage, close, pivot, vol_ratio) and bool(ud > 1.3)
+
+
+def breakout_pivot(
+    stages: pd.Series, close: pd.Series, high: pd.Series, volume: pd.Series, end: pd.Timestamp
+) -> float:
+    """§9 — the pivot of a breakout made in the last ten sessions, else NaN.
+
+    Only a first breakout counts: a stock that breaks out again within ten sessions
+    of an earlier one is still on the earlier move, whose pivot is kept.
+    """
+    frame = pd.DataFrame({"c": close, "h": high, "v": volume}).sort_index().astype(float).loc[:end]
+    pivot = frame["h"].shift(1).rolling(VCP_BASE_SESSIONS, min_periods=1).max()
+    baseline = frame["v"].shift(1).rolling(50, min_periods=50).mean()
+    broke = (
+        stages.reindex(frame.index).eq(STAGE_2)
+        & (frame["c"] > pivot)
+        & (frame["v"] > BREAKOUT_VOLUME_RATIO * baseline)
+    )
+    n = BREAKOUT_RECENT_SESSIONS
+    earlier = broke.astype(float).shift(1).rolling(n, min_periods=1).max() > 0
+    recent = pivot.where(broke & ~earlier).tail(n).dropna()
+    return float(recent.iloc[-1]) if len(recent) else float("nan")
+
+
+def in_buy_range(stage: str | None, close: float, recent_pivot: float) -> bool:
+    """§9 — still in Stage 2, above a recent breakout's pivot and no more than 5% past it."""
+    return bool(
+        stage == STAGE_2
+        and np.isfinite(recent_pivot)
+        and recent_pivot < close <= recent_pivot * (1.0 + BUY_RANGE_PCT / 100.0)
+    )
 
 
 # --- v2.2: pre-breakout structure -------------------------------------------
@@ -395,6 +470,30 @@ def rs_line_high_52w(line: pd.Series, end: pd.Timestamp, min_sessions: int = RS_
     if len(window) < min_sessions:
         raise ValueError("Insufficient stock/benchmark overlap for a 52-week RS line high")
     return float(window.max())
+
+
+def mansfield_rs(line: pd.Series, end: pd.Timestamp, min_sessions: int = RS_LINE_MIN_OVERLAP) -> float:
+    """§4.2 — Weinstein's relative strength: the RS line against its own 52-week average.
+
+    A percentage around zero. Above zero the stock has lately beaten the index by more
+    than it did over the year; unlike RS_Score it is not a rank against other stocks.
+    """
+    window = calendar_window(line, end, 52)
+    if len(window) < min_sessions:
+        raise ValueError("Insufficient stock/benchmark overlap for Mansfield relative strength")
+    return (float(window.iloc[-1]) / float(window.mean()) - 1.0) * 100.0
+
+
+def weekly_volume_ratio(volume: pd.Series, end: pd.Timestamp) -> float:
+    """§7.1 — Weinstein's volume test: the latest five sessions against the four weeks before."""
+    v = volume.sort_index().astype(float)
+    pos = _position(v.index, end)
+    if pos < 24:
+        raise ValueError("Insufficient history for the weekly volume ratio")
+    baseline = float(v.iloc[pos - 24 : pos - 4].sum()) / 4.0
+    if not np.isfinite(baseline) or baseline == 0:
+        return float("nan")
+    return float(v.iloc[pos - 4 : pos + 1].sum()) / baseline
 
 
 def rs_line_at_high(line_value: float, line_high: float) -> bool:
@@ -574,12 +673,16 @@ def vcp_setup(
 
 
 def vcp_pivot(high: pd.Series, end: pd.Timestamp) -> float:
-    """§10.6 — the highest high of the base: the buy point at its top."""
+    """§10.6 — the highest high of the 50 sessions before ``end``, without ``end`` itself.
+
+    A session cannot close above a high that includes its own, so a pivot counting
+    today could never be passed.
+    """
     h = high.sort_index().astype(float)
     pos = _position(h.index, end)
-    if pos + 1 < VCP_BASE_SESSIONS:
+    if pos < VCP_BASE_SESSIONS:
         raise ValueError("Insufficient history for the base pivot")
-    return float(h.iloc[pos + 1 - VCP_BASE_SESSIONS : pos + 1].max())
+    return float(h.iloc[pos - VCP_BASE_SESSIONS : pos].max())
 
 
 def pct_to_pivot(close: float, pivot: float) -> float:

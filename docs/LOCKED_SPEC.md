@@ -1,6 +1,6 @@
 # RS-Stages — Locked Quantitative & Decision Specification
 
-**Status:** LOCKED — v2.2  
+**Status:** LOCKED — v2.4  
 **Date:** 2026-08-24  
 **Repository:** `Pareshking/RS-Stages`  
 **Primary technology:** Streamlit
@@ -38,7 +38,7 @@ No implementation may silently invent a missing mathematical definition. If the 
 - Data source: yfinance.
 - `auto_adjust=True`.
 - Core price inputs: adjusted Close and adjusted High.
-- Volume: raw/unadjusted.
+- Volume: as Yahoo gives it, already adjusted for splits.
 - Decisions are pre-market for the upcoming NSE session.
 - For decision session D, only information through the latest completed NSE session T may be used.
 - No upcoming/incomplete-session data may enter calculations.
@@ -105,6 +105,11 @@ sessions of overlap exist, `RS_Line_High_52W` and both flags are unavailable and
 published as such. No benchmark value is ever forward-filled, interpolated or
 substituted to complete the window.
 
+## 4.2 Mansfield relative strength — NEW v2.4
+
+Weinstein's own measure. `Mansfield_RS = (RS_Line / mean(RS_Line over 52 calendar weeks) - 1) × 100`, at least 200 shared sessions.
+Above zero is his test. Evidence only: no Action reads it.
+
 ## 5. Stage — 30W MA
 
 The 30W MA remains a **30-calendar-week SMA over all valid NSE sessions in the calendar window**, ending at T. It is not a fixed 150-row trading-day average.
@@ -116,9 +121,12 @@ Slope remains:
 Classification:
 
 - Stage 2 — Advancing: Close > MA and slope > 0.
-- Stage 3 — Topping: Close > MA and slope ≤ 0.
 - Stage 4 — Declining: Close ≤ MA and slope ≤ 0.
-- Stage 1 — Basing: Close ≤ MA and slope > 0.
+- Otherwise (only one of the two holds) the last Stage 2 or Stage 4 before this session decides:
+  after Stage 2 it is Stage 3 — Topping; after Stage 4 it is Stage 1 — Basing.
+- With neither in the history, the stage is unavailable.
+
+So a stock can be on either side of its line in Stages 1 and 3. Never infer "above the line" from Stage. Changed in v2.4 (D-2.4.0).
 
 Stage is categorical; never treat stage numbers as arithmetic quantities.
 
@@ -181,6 +189,11 @@ Prior-50-session baseline:
 
 The latest completed session is the numerator; its volume is excluded from the baseline.
 
+### 7.1 Weekly volume ratio — NEW v2.4
+
+Weinstein's test. `Volume_Ratio_4W = Volume of the latest 5 sessions / (Volume of the 20 before / 4)`. He wants 2 at a breakout.
+Evidence only: no Action reads it.
+
 ## 8. Up/Down volume
 
 For each completed session:
@@ -189,9 +202,9 @@ For each completed session:
 - Close down → volume is Down Volume.
 - Unchanged → neither.
 
-Use the 20 completed sessions ending at T, including T.
+Use the 50 completed sessions ending at T, including T (20 before v2.4).
 
-`U_D = UpVol20 / DownVol20`.
+`U_D = UpVol50 / DownVol50`.
 
 No arbitrary denominator offset is permitted. Zero-denominator handling remains explicit.
 
@@ -216,16 +229,21 @@ Interpretation:
 
 `Breakout` remains separate from `Breakout_Confirmed`.
 
-Breakout setup:
+Breakout, a one-session event:
 
 - Stage 2.
-- Close within 3% of 52W High.
+- Close above `VCP_Pivot`, the highest high of the 50 sessions before (§10.6).
 - Volume Ratio >1.5×.
 
 Confirmed breakout:
 
-- Breakout setup.
+- Breakout.
 - U/D >1.3.
+
+Buy range, NEW v2.4:
+
+- `Breakout_Pivot`: the pivot of a breakout in the last 10 sessions that had no other in the 10 sessions before it; else unavailable.
+- `In_Buy_Range`: Stage 2 and `Breakout_Pivot < Close <= 1.05 × Breakout_Pivot`. The 5% is O'Neil's; the 10 sessions are ours.
 
 The two states must never be collapsed.
 
@@ -588,12 +606,12 @@ defect in this section was found by the external check.
 The buy point at the top of the base, and the distance still to travel.
 
 ```
-VCP_Pivot    = max High over the trailing 50 completed sessions
+VCP_Pivot    = max High over the 50 completed sessions before T
 Pct_To_Pivot = (VCP_Pivot / Close - 1) * 100
 ```
 
-`Pct_To_Pivot` is zero when the stock is making the high of its own base and
-negative once it has cleared it. This supersedes nothing: §6's `Near_52W_High`
+T itself is left out: a close cannot pass a high that includes its own day, so before v2.4 no stock could be through its
+pivot. `Pct_To_Pivot` is negative once the close is above it. This supersedes nothing: §6's `Near_52W_High`
 remains a 3% boolean against the 52-week high, a different and longer reference.
 A stock can sit on its base pivot while far below its 52-week high, which is
 precisely the case a base-building screen must be able to see.
@@ -610,8 +628,9 @@ The production Action vocabulary is now:
 
 ### Stage 3
 
+- RS ≥80 → HOLD.
+- RS 50–79, or unavailable → REDUCE.
 - RS <50 → SELL.
-- RS ≥50 → REDUCE.
 
 ### Stage 1
 
@@ -621,32 +640,24 @@ The production Action vocabulary is now:
 
 ### Stage 2 — RS ≥80
 
-- Distribution (`U_D <0.7`) → REDUCE.
-- Extended >20% → WAIT.
-- Below 50DMA → WAIT.
-- Confirmed breakout → BUY★.
-- Breakout without confirmation → BUY.
-- Otherwise → HOLD.
+- Below 50DMA → HOLD.
+- In buy range → BUY★.
+- Otherwise → BUY.
 
 ### Stage 2 — RS 50–79
 
-- Distribution → REDUCE.
-- Breakout/pullback without leadership → WAIT.
-- Otherwise accumulating/holding → HOLD.
+**HOLD.**
 
 ### Stage 2 — RS <50
 
-**WAIT.**
+**WAIT**, as for a stock with no RS or no stage. Distribution and extension are cautions beside the Action and change none (D-2.4.0).
 
 The complete deterministic mapping is documented separately in `docs/ACTION_SPEC.md` and implemented in `rs_stages/actions.py`.
 
 ## 11.1 Stage 1 readiness — NEW v2.2
 
-§11 assigns every Stage 1 stock the same instruction: wait for the breakout.
-That is correct as an *action* and useless as a *ranking*. Stage 1 is the
-largest bucket in most sessions and contains both the bases about to resolve
-upward and stocks that are simply dead, and nothing published so far
-distinguishes them.
+§11 gives Stage 1 stocks an action by RS alone. This count orders them. It has not been shown to find winners: stocks at 4 or 5
+trailed the list over the next three months.
 
 `Stage1_Readiness` is a 0–5 count, defined only for Stage 1 rows and unavailable
 elsewhere:
@@ -766,7 +777,7 @@ stocks is not breadth, and plotting it would show a spike that means nothing.
 
 Liquidity remains a UI/screener filter only:
 
-`AvgValue20 = mean(Close × raw Volume over latest 20 completed sessions)`.
+`AvgValue20 = mean(Close × Volume over latest 20 completed sessions)`.
 
 Liquid when `AvgValue20 > ₹5 crore`.
 
@@ -859,3 +870,10 @@ v2.2 and neither previously triggered:
 
 The trend-template thresholds in §5.1 remain transcribed rather than verified
 against the source text, and are labelled provisional wherever they surface.
+
+## 18. v2.4 change summary
+
+The first version to alter locked definitions, on the owner's request of 27 Dec 2026 to correct every formula. Changed: Stages 1 and 3
+(§5), up/down volume (§8), breakout (§9), the pivot (§10.6), the Action map (§11). Added: buy range (§9), Mansfield relative strength (§4.2),
+weekly volume ratio (§7.1). Sections 16 and 17 describe earlier versions. Evidence:
+`docs/research/FORMULA_AUDIT_RESULTS_2026-12-27.md`.

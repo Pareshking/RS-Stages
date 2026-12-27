@@ -133,48 +133,60 @@ def independent_rs(close: pd.Series, decision: pd.Timestamp) -> dict[int, float]
     return out
 
 
-def independent_stage(close: pd.Series, decision: pd.Timestamp) -> tuple[float, float, str]:
-    """Independently reproduce 30W MA, 10-session slope and Stage truth table."""
+def independent_stages(close: pd.Series, decision: pd.Timestamp) -> list[tuple]:
+    """Every session's (date, 30W MA, 10-session slope, stage), without the quant helpers."""
     s = close.sort_index().dropna()
-    t = independent_calendar_asof(s.index, decision)
-    start_ref = independent_calendar_asof(s.index, t - pd.Timedelta(weeks=30))
-    window = s.loc[(s.index >= start_ref) & (s.index <= t)]
-    if len(window) < 2:
-        raise ValueError("Insufficient history for independent 30W MA")
-    ma = float(window.mean())
-
-    ma_values = []
+    s = s.loc[s.index <= decision]
+    lines = []
     for point in s.index:
         try:
-            point_t = independent_calendar_asof(s.index, point)
-            point_start = independent_calendar_asof(s.index, point_t - pd.Timedelta(weeks=30))
-            point_window = s.loc[(s.index >= point_start) & (s.index <= point_t)]
-            if len(point_window) < 2:
-                continue
-            ma_values.append((point_t, float(point_window.mean())))
+            start = independent_calendar_asof(s.index, point - pd.Timedelta(weeks=30))
         except ValueError:
             continue
-    ma_series = pd.Series(dict(ma_values)).sort_index().dropna()
-    pos = ma_series.index.searchsorted(t, side="right") - 1
-    if pos < 10:
-        raise ValueError("Insufficient history for independent MA slope")
-    prior = float(ma_series.iloc[pos - 10])
-    if prior == 0:
-        raise ValueError("Cannot calculate independent slope from zero prior MA")
-    slope = (float(ma_series.iloc[pos]) / prior - 1.0) * 100.0
+        window = s.loc[start:point]
+        if len(window) >= 2:
+            lines.append((point, float(window.mean())))
+    out, came_from = [], ""
+    for (_, before), (point, ma) in zip(lines, lines[10:]):
+        slope = (ma / before - 1.0) * 100.0
+        above, rising = float(s.loc[point]) > ma, slope > 0.0
+        # Independent truth table: do not call production classify_stage().
+        if above == rising:
+            stage = came_from = "Stage 2 — Advancing" if above else "Stage 4 — Declining"
+        elif came_from:
+            stage = "Stage 3 — Topping" if came_from.startswith("Stage 2") else "Stage 1 — Basing"
+        else:
+            stage = None
+        out.append((point, ma, slope, stage))
+    return out
 
-    # Independent truth table: do not call production classify_stage().
-    above = float(s.loc[t]) > ma
-    rising = slope > 0.0
-    if above and rising:
-        stage = "Stage 2 — Advancing"
-    elif above and not rising:
-        stage = "Stage 3 — Topping"
-    elif not above and not rising:
-        stage = "Stage 4 — Declining"
-    else:
-        stage = "Stage 1 — Basing"
-    return ma, slope, stage
+
+def independent_stage(close: pd.Series, decision: pd.Timestamp) -> tuple[float, float, str | None]:
+    """The latest session's 30W MA, 10-session slope and stage."""
+    stages = independent_stages(close, decision)
+    if not stages:
+        raise ValueError("Insufficient history for independent stage")
+    return stages[-1][1:]
+
+
+def independent_breakout_pivot(
+    data: pd.DataFrame, stages: list[tuple], decision: pd.Timestamp
+) -> float:
+    """§9 — walk forward session by session, carrying the pivot of the last first breakout."""
+    d = data.sort_index().loc[:decision]
+    close, high, volume = (d[c].astype(float).to_list() for c in ("Close", "High", "Volume"))
+    advancing = {point for point, _, _, stage in stages if stage and stage.startswith("Stage 2")}
+    last_break, first_at, pivot_then = -99, -99, float("nan")
+    for i in range(max(50, len(d) - 200), len(d)):
+        if d.index[i] not in advancing:
+            continue
+        highs = [h for h in high[i - 50 : i] if not np.isnan(h)]
+        baseline = sum(volume[i - 50 : i]) / 50
+        if highs and close[i] > max(highs) and volume[i] > 1.5 * baseline:
+            if i - last_break > 10:
+                first_at, pivot_then = i, max(highs)
+            last_break = i
+    return pivot_then if len(d) - 1 - first_at < 10 else float("nan")
 
 
 def independent_high52(high: pd.Series, decision: pd.Timestamp) -> float:
@@ -273,7 +285,7 @@ def independent_volume_dryup(volume: pd.Series, decision: pd.Timestamp) -> float
 
 
 def independent_pivot(high: pd.Series, decision: pd.Timestamp) -> float:
-    """v2.2 §10.6 — the base high, by max over an explicit list.
+    """§10.6 — the high of the 50 sessions before this one, by max over an explicit list.
 
     The bulk download pads a new listing with empty rows back to the start of
     the batch calendar. Those are skipped, as production does: Python's ``max``
@@ -281,9 +293,9 @@ def independent_pivot(high: pd.Series, decision: pd.Timestamp) -> float:
     over a single recent listing. The window is still 50 rows, not 50 values.
     """
     values = [float(v) for stamp, v in high.sort_index().items() if stamp <= decision]
-    if len(values) < 50:
+    if len(values) < 51:
         raise ValueError("insufficient history")
-    observed = [v for v in values[-50:] if not np.isnan(v)]
+    observed = [v for v in values[-51:-1] if not np.isnan(v)]
     return max(observed) if observed else float("nan")
 
 
@@ -299,14 +311,43 @@ def independent_volume_ratio(volume: pd.Series, decision: pd.Timestamp) -> float
     return latest / baseline
 
 
+def independent_weekly_volume_ratio(volume: pd.Series, decision: pd.Timestamp) -> float:
+    """§7.1 — this week's volume over the average of the four weeks before, summed by hand."""
+    values = [float(v) for stamp, v in volume.sort_index().items() if stamp <= decision]
+    if len(values) < 25:
+        raise ValueError("insufficient history")
+    weeks = [np.nansum(values[-5 * k - 5 : len(values) - 5 * k]) for k in range(5)]
+    earlier = sum(weeks[1:]) / 4
+    return weeks[0] / earlier if earlier else float("nan")
+
+
+def independent_mansfield(close: pd.Series, index_close: pd.Series, decision: pd.Timestamp) -> float:
+    """§4.2 — stock over index today, against the mean of the same over 52 calendar weeks."""
+    pairs = [
+        (stamp, float(c) / float(index_close.loc[stamp]))
+        for stamp, c in close.sort_index().items()
+        if stamp <= decision and pd.notna(c) and stamp in index_close.index
+        and pd.notna(index_close.loc[stamp]) and index_close.loc[stamp] != 0
+    ]
+    if not pairs:
+        raise ValueError("insufficient history")
+    start = independent_calendar_asof(
+        pd.DatetimeIndex([p[0] for p in pairs]), pairs[-1][0] - pd.Timedelta(weeks=52)
+    )
+    year = [ratio for stamp, ratio in pairs if stamp >= start]
+    if len(year) < 200:
+        raise ValueError("insufficient history")
+    return (year[-1] / (sum(year) / len(year)) - 1.0) * 100.0
+
+
 def independent_ud(close: pd.Series, volume: pd.Series, decision: pd.Timestamp) -> float:
     c, v = close.sort_index().align(volume.sort_index(), join="inner")
     pos = c.index.searchsorted(pd.Timestamp(decision), side="right") - 1
-    if pos < 20:
+    if pos < 50:
         raise ValueError("Insufficient history for independent U/D")
     delta = c.diff()
-    up_sum = float(v.where(delta > 0, 0.0).iloc[pos - 19:pos + 1].sum())
-    down_sum = float(v.where(delta < 0, 0.0).iloc[pos - 19:pos + 1].sum())
+    up_sum = float(v.where(delta > 0, 0.0).iloc[pos - 49:pos + 1].sum())
+    down_sum = float(v.where(delta < 0, 0.0).iloc[pos - 49:pos + 1].sum())
     if down_sum == 0:
         return np.inf if up_sum > 0 else np.nan
     return up_sum / down_sum
@@ -441,7 +482,7 @@ def main() -> None:
 
     failures = []
     checked_stage = checked_high = checked_volume = checked_ud = checked_liquidity = 0
-    checked_ma_10w = checked_low = checked_trend = 0
+    checked_ma_10w = checked_low = checked_trend = checked_breakout = checked_weinstein = 0
     checked_sma = checked_contraction = checked_dryup = checked_pivot = 0
     for symbol, snap in snapshots.items():
         close = snap.data["Close"].astype(float)
@@ -461,12 +502,23 @@ def main() -> None:
             pass
 
         try:
-            ma, slope, stage = independent_stage(close, t)
+            stages = independent_stages(close, t)
+            if not stages:
+                raise ValueError("Insufficient history for independent stage")
+            _, ma, slope, stage = stages[-1]
             checked_stage += 1
             row = result.loc[symbol]
             if not np.isclose(row["MA_30W"], ma, rtol=0, atol=1e-12): failures.append(f"{symbol}: 30W MA mismatch")
             if not np.isclose(row["MA_30W_Slope_10S_Pct"], slope, rtol=0, atol=1e-12): failures.append(f"{symbol}: MA slope mismatch")
-            if row["Stage"] != stage: failures.append(f"{symbol}: Stage mismatch")
+            if (row["Stage"] if pd.notna(row["Stage"]) else None) != stage: failures.append(f"{symbol}: Stage mismatch")
+            broke = independent_breakout_pivot(snap.data, stages, t)
+            checked_breakout += 1
+            if not np.isclose(row["Breakout_Pivot"], broke, rtol=0, atol=1e-9, equal_nan=True): failures.append(f"{symbol}: Breakout_Pivot mismatch")
+            advancing = stage is not None and stage.startswith("Stage 2")
+            if bool(row["In_Buy_Range"]) != (advancing and broke < row["Close"] <= broke * 1.05): failures.append(f"{symbol}: In_Buy_Range mismatch")
+            broken_out = advancing and row["Close"] > row["VCP_Pivot"] and row["Volume_Ratio"] > 1.5
+            if bool(row["Breakout"]) != bool(broken_out): failures.append(f"{symbol}: Breakout mismatch")
+            if bool(row["Breakout_Confirmed"]) != bool(broken_out and row["U_D"] > 1.3): failures.append(f"{symbol}: Breakout_Confirmed mismatch")
         except ValueError:
             pass
 
@@ -547,6 +599,20 @@ def main() -> None:
             if not np.isclose(result.loc[symbol, "U_D"], expected, rtol=0, atol=1e-12, equal_nan=True): failures.append(f"{symbol}: U/D mismatch")
         except ValueError:
             pass
+
+        for field, check in (
+            ("Volume_Ratio_4W", lambda: independent_weekly_volume_ratio(volume, t)),
+            ("Mansfield_RS", lambda: independent_mansfield(close, benchmark_close, t)),
+        ):
+            if field == "Mansfield_RS" and benchmark_close is None:
+                continue
+            try:
+                expected = check()
+            except ValueError:
+                continue
+            checked_weinstein += 1
+            if not np.isclose(result.loc[symbol, field], expected, rtol=1e-9, atol=1e-9, equal_nan=True):
+                failures.append(f"{symbol}: {field} mismatch")
 
         value = (close * volume).loc[:t].dropna()
         if len(value) >= 20:
@@ -669,7 +735,8 @@ def main() -> None:
     print(f"Independent checks (v2.1): ma10w={checked_ma_10w}, low52={checked_low}, trend_panel={checked_trend}")
     print(
         f"Independent checks (v2.2): sma={checked_sma}, contraction={checked_contraction}, "
-        f"dryup={checked_dryup}, pivot={checked_pivot}"
+        f"dryup={checked_dryup}, pivot={checked_pivot}, breakout={checked_breakout}, "
+        f"weinstein={checked_weinstein}"
     )
     rs_line_rows = int(result["RS_Line"].notna().sum()) if "RS_Line" in result.columns else 0
     print(f"RS line computed for {rs_line_rows} of {len(result)} symbols")

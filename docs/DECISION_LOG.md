@@ -706,3 +706,18 @@ The same work found that Stage 1 and Stage 3 (section 5) carry the wrong names: 
 and 88% of Stage 3 spells in Stage 4. **Not changed here.** The actions tied to them fit what followed: "Stage 3" stocks
 did trail the list. Swapping the names without new actions would turn WATCH into REDUCE on pullbacks, which did not
 trail. The owner decides.
+
+### D-2.4.0 — Every formula corrected, and the Actions with them
+
+The owner answered D-2.3.1 with "I want to correct every formula", then asked for each of the three authors' rules to be right.
+Definitions that could not mean what they said were corrected whatever their returns: Stages 1 and 3, the pivot, the breakout, the comfort
+band. Up/down volume moved to its source's 50 sessions. Correct Stage names needed new Actions, chosen from eight maps by a rule fixed beforehand.
+Weinstein's own strength and volume tests were missing and are added as evidence.
+
+The new BUY is broad (118 of 749 stocks on 27 Dec) and close to momentum. It is honest about what worked, not a new edge.
+Until the first audit after the merge, the site keeps the old snapshot's labels and says so. A change to the calculation files now starts an audit.
+
+### D-2.4.1 — No reversal list
+
+The owner's setup (52-week mark, 10-week base, back over the 100- and 200-day averages, held one or three months) was tested in 1,080
+versions and passed in none (`docs/research/REVERSAL_TEST_RESULTS_2026-12-27.md`). It is not added to the site.

@@ -40,7 +40,7 @@ Use yfinance for market history with `auto_adjust=True`.
 
 - Close: adjusted Close
 - High: adjusted High
-- Volume: raw share Volume
+- Volume: share Volume, split-adjusted by Yahoo
 - Open/Low are not required for core calculations.
 - The acquisition layer does not silently forward-fill or interpolate market data.
 
@@ -96,7 +96,7 @@ Duplicate sessions are rejected. Timestamps are normalized to session dates only
 
 When yfinance returns a one-symbol MultiIndex, the acquisition layer removes only the symbol level. It does not transform OHLCV values.
 
-`auto_adjust=True` is the locked price policy: returned `Close` and `High` are consumed as adjusted price fields. `Volume` is preserved as the provider's raw share-volume field. The tests explicitly verify that the acquisition function does not numerically alter these three fields.
+`auto_adjust=True` is the locked price policy: returned `Close` and `High` are consumed as adjusted price fields. `Volume` is preserved as the provider's share-volume field, which Yahoo has already adjusted for splits. The tests explicitly verify that the acquisition function does not numerically alter these three fields.
 
 Acquisition and decision-boundary enforcement are separate: downloaded data must pass through `build_decision_snapshot()` before any signal calculation.
 
@@ -110,7 +110,7 @@ The data/integration layer is tested independently for:
 4. Missing/duplicate observations.
 5. Holiday and non-trading-day handling.
 6. Minimum-history requirements.
-7. Adjusted-price versus raw-volume handling.
+7. Adjusted-price versus volume handling.
 8. Nifty Total Market universe/Industry ingestion from the official CSV.
 9. Exclusion of `DUMMY` corporate-action symbols.
 10. Yahoo symbol mapping without changing the underlying NSE universe.

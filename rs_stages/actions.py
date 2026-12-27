@@ -26,112 +26,64 @@ def _stage(value: Any) -> str:
 
 
 def action_for(row: Any) -> str:
-    """Return the guide action from existing quantitative outputs."""
+    """Return the guide action (docs/ACTION_SPEC.md) from the published fields.
+
+    Volume and extension are cautions on the signal card and decide nothing here:
+    in the tests neither marked stocks that went on to do worse (D-2.4.0).
+    """
     stage = _stage(row.get("Stage"))
     rs = _num(row.get("RS_Score"))
-    ud = _num(row.get("U_D"))
-    breakout = bool(row.get("Breakout", False))
-    confirmed = bool(row.get("Breakout_Confirmed", False))
-    extended = bool(row.get("Extended_20Pct", False))
-    below_50dma = bool(row.get("Below_50DMA", False))
 
     if stage == "Stage 4":
         return "SELL"
     if stage == "Stage 3":
-        return "SELL" if math.isfinite(rs) and rs < 50 else "REDUCE"
+        if rs >= 80:
+            return "HOLD"
+        return "SELL" if rs < 50 else "REDUCE"
     if stage == "Stage 1":
-        if math.isfinite(rs) and rs >= 80:
+        if rs >= 80:
             return "WATCH★"
-        if math.isfinite(rs) and rs >= 50:
-            return "WATCH"
-        return "AVOID"
-    if stage != "Stage 2":
+        return "WATCH" if rs >= 50 else "AVOID"
+    if stage != "Stage 2" or not rs >= 50:
         return "WAIT"
-
-    distribution = math.isfinite(ud) and ud < 0.7
-    if distribution:
-        return "REDUCE"
-    if not math.isfinite(rs) or rs < 50:
-        return "WAIT"
-    if rs < 80:
-        return "WAIT" if breakout else "HOLD"
-    if extended or below_50dma:
-        return "WAIT"
-    if confirmed:
-        return "BUY★"
-    if breakout:
-        return "BUY"
-    return "HOLD"
-
-
-def _wait_gap(row: Any, stage: str, rs: float) -> str:
-    """Name the condition a WAIT is actually waiting for.
-
-    docs/ACTION_SPEC.md section 5 requires the exact reason for an Action.
-    "Wait for the missing guide condition" names nothing, which leaves the
-    reader unable to tell an extended leader from a lagging one. Each branch
-    below states the specific rule that is unmet.
-    """
-    if stage == "Stage 2":
-        if bool(row.get("Extended_20Pct")):
-            ext = _num(row.get("Ext_Pct"))
-            at = f" (currently {ext:+.0f}%)" if math.isfinite(ext) else ""
-            return (
-                "wait because price is more than 20% above the 30-week line"
-                f"{at} — the guide treats that as poor entry timing, not a failed trend."
-            )
-        if bool(row.get("Below_50DMA")):
-            return (
-                "wait because the close is below its 50-session average — short-term timing "
-                "has weakened even though the 30-week trend is intact."
-            )
-        if math.isfinite(rs) and rs < 50.0:
-            return (
-                "wait because relative strength is below 50 — the trend has turned up but the "
-                "stock still lags most of the universe."
-            )
-        if math.isfinite(rs) and rs < 80.0:
-            if bool(row.get("Breakout")):
-                return (
-                    f"wait because a breakout without leadership is not an entry: RS needs 80, "
-                    f"short by {80.0 - rs:.0f}."
-                )
-            return f"wait because RS is below the 80 leadership band, short by {80.0 - rs:.0f}."
-        return "wait for a clearer entry trigger; no breakout setup is present."
-    return f"wait because the guide requires Stage 2 before buying, and this is {stage}."
+    if rs < 80 or bool(row.get("Below_50DMA", False)):
+        return "HOLD"
+    return "BUY★" if bool(row.get("In_Buy_Range", False)) else "BUY"
 
 
 def action_reason(row: Any, action: str) -> str:
-    """Explain the exact decision precedence that produced an Action."""
+    """Name the exact rule that produced an Action (ACTION_SPEC section 5)."""
     stage = _stage(row.get("Stage"))
     rs = _num(row.get("RS_Score"))
-    ud = _num(row.get("U_D"))
     rs_text = "RS unavailable" if not math.isfinite(rs) else f"RS {rs:.0f}"
-    ud_text = "U/D unavailable" if not math.isfinite(ud) else f"U/D {ud:.2f}"
+    lead = f"{stage} + {rs_text}; "
 
-    if action == "SELL":
-        if stage == "Stage 4":
-            return "Stage 4 takes precedence: the guide requires SELL regardless of RS."
-        return f"{stage} + {rs_text}; RS below 50 in Stage 3 triggers SELL."
-    if action == "REDUCE":
-        if stage == "Stage 3":
-            return f"Stage 3 with {rs_text}; the guide requires REDUCE when RS is 50 or higher."
-        return f"{stage} + {rs_text}; distribution warning ({ud_text}) triggers REDUCE."
-    if action == "WATCH★":
-        return f"{stage} + {rs_text}; high leadership in a basing stage is WATCH★, not a buy."
-    if action == "WATCH":
-        return f"{stage} + {rs_text}; adequate RS in a basing stage remains WATCH."
-    if action == "AVOID":
-        return f"{stage} + {rs_text}; weak RS in a basing stage is AVOID."
+    if stage == "Stage 4":
+        return "Stage 4 takes precedence: SELL whatever the RS."
+    if stage == "Stage 3":
+        if action == "HOLD":
+            return lead + "a leader pulling back after an advance is held, not sold, and not bought."
+        if action == "SELL":
+            return lead + "the advance has stalled and RS is below 50, so SELL."
+        return lead + "the advance has stalled and RS is below the 80 leadership band, so REDUCE."
+    if stage == "Stage 1":
+        return lead + {
+            "WATCH★": "a leader coming out of a decline is WATCH★, not a buy: Stage 2 has to come first.",
+            "WATCH": "adequate RS coming out of a decline is WATCH until Stage 2.",
+        }.get(action, "weak RS coming out of a decline is AVOID.")
+    if stage != "Stage 2":
+        return f"{rs_text}; wait because there is too little history to place the stock in a stage."
     if action == "WAIT":
-        return f"{stage} + {rs_text}; {_wait_gap(row, stage, rs)}"
-    if action == "BUY★":
-        return f"{stage} + {rs_text}; breakout is confirmed and no guide timing warning is active."
-    if action == "BUY":
-        return f"{stage} + {rs_text}; breakout setup is present but confirmation is incomplete."
+        if not math.isfinite(rs):
+            return lead + "wait because there is too little history to rank it."
+        return lead + "wait because RS is below 50: the trend is up but the stock lags most of the universe."
     if action == "HOLD":
-        return f"{stage} + {rs_text}; trend/leadership is adequate without a stronger entry trigger."
-    return f"{stage} / {rs_text}; no action rule matched."
+        if rs < 80:
+            return lead + f"the trend is up, but buying needs RS 80, short by {80.0 - rs:.0f}."
+        return lead + "a leader, but the close is below its 50-session average, so hold and do not add."
+    if action == "BUY★":
+        return lead + "a leader within 5% of the pivot it broke out of in the last 10 sessions."
+    return lead + "a leader above its 50-session average. No recent breakout is in buy range."
 
 
 def with_actions(frame):

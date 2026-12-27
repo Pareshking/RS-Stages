@@ -56,6 +56,10 @@ V22_FIELDS = (
     "Stage1_Readiness",
 )
 
+#: Fields introduced by locked-spec v2.4, with the corrected formulas. A snapshot
+#: without them still holds stages and pivots from the old formulas.
+V24_FIELDS = ("Breakout_Pivot", "In_Buy_Range")
+
 REGENERATE_HINT = (
     "Run the Real Data Research Audit workflow to publish it. Until then this "
     "section stays empty rather than showing a value the snapshot cannot support."
@@ -156,7 +160,11 @@ def _read_research(path: Path, universe: pd.DataFrame) -> pd.DataFrame:
 
     merged["Stage_Label"] = merged["Stage"].map(lambda v: str(v).split(" — ", 1)[0])
     # Action is recomputed from the published columns with the same deterministic
-    # function the audit used, so the table and the snapshot cannot disagree.
+    # function the audit used, so the table and the snapshot cannot disagree. A
+    # snapshot from before v2.4 keeps its own labels: today's rules would misread
+    # its old Stage 1 and Stage 3.
+    if "Action" in merged.columns and not set(V24_FIELDS) <= set(merged.columns):
+        return merged
     return with_actions(merged)
 
 
@@ -293,6 +301,12 @@ def load_snapshot() -> Snapshot:
             "pivot distance, trend template or Stage 1 readiness. Setups cannot "
             "be listed from it, and an empty list would read as 'no setups "
             "found' rather than 'not yet computed'. " + REGENERATE_HINT
+        )
+
+    if not set(V24_FIELDS) <= set(research.columns):
+        missing["v24_fields"] = (
+            "The stages, pivots, breakouts, U/D and Actions shown come from the last run on the "
+            "old formulas. The text describes the corrected ones. The next data refresh replaces them."
         )
 
     previous = None
