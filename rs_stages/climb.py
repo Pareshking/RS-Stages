@@ -16,7 +16,7 @@ STAY = 90                                       # monthly book: sell below this 
 TREND, HIGH, NEAR = 200, 247, 0.80              # above the 200-day EMA and within 20% of the year's high
 STALE, MIN_COVERAGE = 5, 0.95
 ZONES = {"Strong surge": "#1E8E5A", "Steady surge": "#2D6CDF", "Weak surge": "#B5781A", "No surge": "#9aa1ac"}
-BOOKS = {"monthly": "Surge 20", "weekly": "Weekly version", "small": "Without the Nifty 100", "all": "All stocks held equally"}      # these buy stocks
+BOOKS = {"monthly": "Surge 20", "weekly": "Weekly version", "all": "All stocks held equally"}      # these buy stocks
 HALF = "half"                                   # follows `monthly`, with half its money in cash while the Nifty 500 is weak
 FUND = "(monthly)"                              # what `half` holds: a share of the monthly portfolio
 CASH = "(cash)"
@@ -139,10 +139,10 @@ def half_step(fund: float, cash: float, move: float, is_weak: bool | None) -> tu
 
 
 def advance(held: pd.DataFrame, trades: pd.DataFrame, track: pd.DataFrame, close: pd.DataFrame, index: pd.Series,
-            members: list[str], diary: list | None = None, large: frozenset[str] = frozenset()) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+            members: list[str], diary: list | None = None) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Add every session after the last recorded one. Recorded days are never changed.
 
-    `large` are the Nifty 100 companies, which `small` leaves out. `index` is the Nifty 500 with its whole history.
+    `index` is the Nifty 500 with its whole history.
 
     `diary` collects what the picking portfolios held each evening and what each stock earned that day, in the same rupees as
     the track (100 put in). A day's gains, with the costs line, add up to that day's change.
@@ -169,7 +169,7 @@ def advance(held: pd.DataFrame, trades: pd.DataFrame, track: pd.DataFrame, close
                     r[2] = r[1] * px.at[day, s] / px.at[r[0], s]
             gain = {s: r[2] - opened[s] for s, r in rows.items()}
             if table is not None and (b == "weekly" or is_month_end_week(before)):
-                cash[b] = _trade(rows, cash[b], b, table.drop(index=large, errors="ignore") if b == "small" else table, close.loc[day], day, sold)
+                cash[b] = _trade(rows, cash[b], b, table, close.loc[day], day, sold)
             now[b] = cash[b] + sum(r[2] for r in rows.values())
             if diary is not None and b != "all":
                 gain[COSTS] = now[b] - sum(opened.values()) - sum(gain.values())

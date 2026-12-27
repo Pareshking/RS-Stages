@@ -774,3 +774,7 @@ The owner chose two to follow live from 28 Dec 2026: Surge without the Nifty 100
 29 Oct 2021, cash earning nothing: 30.3% a year with a 33% largest fall, and 25.0% with 24%, against Surge's 30.6% and 31%. So on this history the first did not help; its case rests on the Nifty 500 since 2010.
 Before the start the daily job was also given 1,500 days of prices instead of 560: with 560 the 200-day average was not settled, and in a two-year replay one borderline stock was sold a month apart,
 which moved the result by 2.8%. With the longer history and the same review weeks, the daily code and the past test agree exactly. This changes how Surge's own rule is computed, not the rule.
+
+### D-2.6.4 — "Without the Nifty 100" dropped before it started
+
+The owner decided it is not needed: on the Total Market the gain was about 1 point a year. Nothing had been recorded for it. The research stays in docs/research/NO_LARGE_CAPS_TEST_2026-12-27.md.

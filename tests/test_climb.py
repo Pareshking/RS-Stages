@@ -84,13 +84,6 @@ def test_one_run_or_many_give_the_same_record_and_recorded_days_never_change():
     pd.testing.assert_frame_equal(after[2][:"2027-01-05"], whole[2][:"2027-01-05"], check_freq=False)
 
 
-def test_the_small_book_never_holds_a_large_company_and_surge_still_may():
-    held, trades, track = c.begin()
-    held, trades, track = c.advance(held, trades, track, market()[:"2026-12-28"], pd.Series(100.0, DAYS), NAMES, large=frozenset({"A00", "A03", "NOT LISTED"}))
-    names = {b: set(held[(held.book == b) & (held.symbol != c.CASH)].symbol) for b in ("monthly", "small")}
-    assert names["monthly"] == set(NAMES[:20]) and names["small"] == set(NAMES[:22]) - {"A00", "A03"}
-
-
 def test_half_the_money_leaves_after_a_weak_week_and_returns_after_a_strong_one():
     close, index = market(), pd.Series(100.0, DAYS)
     index.iloc[:] = np.linspace(100, 140, len(DAYS))
@@ -155,14 +148,3 @@ def test_the_daily_job_reads_enough_prices_for_a_settled_average():
     from scripts import climb_update
     days = climb_update.HISTORY / 7 * 5 * 0.96                       # sessions, less holidays
     assert (1 - 2 / (c.TREND + 1)) ** days < 0.001                   # what the first price still weighs in the 200-day average
-
-
-def test_the_large_list_must_be_about_100_companies(monkeypatch):
-    import io
-    from rs_stages import prices
-    lists = iter(["Symbol\n" + "\n".join(f"{a}{i}" for i in range(50)) for a in "XY"])
-    monkeypatch.setattr(prices, "fetch", lambda url: io.StringIO(next(lists)))
-    assert len(prices.large_companies()) == 100
-    monkeypatch.setattr(prices, "fetch", lambda url: io.StringIO("Symbol\nX1\n"))
-    with pytest.raises(SystemExit):
-        prices.large_companies()

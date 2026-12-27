@@ -77,7 +77,6 @@ SECTION_OF = {view: section for section, views in SECTIONS.items() for view in v
 MAIN = "Surge"
 VARIANTS = {
     "Surge weekly": ("weekly", "Surge, changed every week", "It keeps only the 20 strongest stocks and is changed every week instead of once a month."),
-    "No large caps": ("small", "Surge without the 100 largest", "The same rules as Surge, but it never buys a Nifty 50 or Nifty Next 50 company."),
     "Half cash": ("half", "Surge, half in cash in weak markets", "It holds what Surge holds. When the Nifty 500 ends a week below its 200-day average, half the money moves to cash. "
                   "It goes back in once the index ends a week above it. The cash earns nothing here."),
 }
@@ -1205,7 +1204,7 @@ def _record_detail(track: pd.DataFrame, book: str, against: str, kind: str, past
     _record_risk(track, book, against, other, kind, past)
     if kind == PAST:
         section("How the test was made")
-        again = {MAIN: "reviewed once a month", "No large caps": "reviewed once a month", "Surge weekly": "changed every week", "Half cash": "checked every week"}.get(book, "picked again once a year, with no changes in between")
+        again = {MAIN: "reviewed once a month", "Surge weekly": "changed every week", "Half cash": "checked every week"}.get(book, "picked again once a year, with no changes in between")
         cost = "0.22% to 0.87% of each trade, by company size" if book in live_test.RULES else "0.15% of each trade"
         note(f"Every portfolio starts with ₹100 at the close on {since} and buys at the next session's close. This one is then {again}. It pays {cost}, both when buying "
              "and when selling. Ordinary dividends are left out everywhere except in the Nifty 500 TRI. The test is never joined to the live record.")

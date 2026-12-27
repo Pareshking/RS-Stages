@@ -6,7 +6,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rs_stages import climb  # noqa: E402
-from rs_stages.prices import closes, index_close, large_companies  # noqa: E402
+from rs_stages.prices import closes, index_close  # noqa: E402
 
 UNIVERSE = climb.ROOT.parent / "data" / "ind_niftytotalmarket_list.csv"
 
@@ -22,7 +22,7 @@ def main() -> None:
     close = closes(sorted(set(members) | owned), min(held["bought"].min(), last) - pd.Timedelta(days=HISTORY), last)
     close = close.drop(columns="NIFTY_500")
     index = index_close().dropna()[:last]                       # its whole history: the 200-day average needs it
-    held, trades, track = climb.advance(held, trades, track, close, index, members, new := [], large_companies())
+    held, trades, track = climb.advance(held, trades, track, close, index, members, new := [])
 
     whole = climb.complete(close, members)
     done = whole.index[[climb.friday(d) <= last for d in whole.index]]          # the week in progress has no score yet

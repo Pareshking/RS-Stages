@@ -147,7 +147,7 @@ def test_every_past_test_starts_on_the_same_day():
     assert lists["nifty500"].equals(surge["nifty500"]) and lists.notna().all().all()
 
 
-@pytest.mark.parametrize("book", ["Surge", "Surge weekly", "No large caps", "Half cash", *lt.RULES])
+@pytest.mark.parametrize("book", ["Surge", "Surge weekly", "Half cash", *lt.RULES])
 def test_the_past_test_of_every_portfolio(book, not_started):
     at = open_record(book)
     page = words(at)
@@ -171,7 +171,7 @@ def test_the_past_table_has_every_portfolio_and_says_why_it_flatters(not_started
     assert head == ["Portfolio", "Since 29 Oct 2021", "A year", "Lead a year", "Largest fall"]
     names = [r[0] for r in rows]
     assert names[0] == "Surge portfolio Main" and names[1].startswith("Experiments") and sum("Main" in n for n in names) == 1
-    assert [n.split(" ·")[0] for n in names[5:11]] == list(lt.RULES) and names[2:5] == ["Surge, changed every week", "Surge without the 100 largest", "Surge, half in cash in weak markets"] and names[-1] == "Nifty 500 TRI, with dividends"
+    assert [n.split(" ·")[0] for n in names[4:10]] == list(lt.RULES) and names[2:4] == ["Surge, changed every week", "Surge, half in cash in weak markets"] and names[-1] == "Nifty 500 TRI, with dividends"
     got = {n.split(" ·")[0]: r for n, r in zip(names, rows)}
     past = lt.load_past()
     a_year = r.summary(past)["A year, since the start"]
@@ -209,7 +209,7 @@ def started(monkeypatch):
 
 
 def test_the_page_once_the_record_has_begun(started):
-    for book in ("Surge", "Surge weekly", "No large caps", "Half cash", "S1", "S6"):
+    for book in ("Surge", "Surge weekly", "Half cash", "S1", "S6"):
         at = AppTest.from_file(ENTRYPOINT, default_timeout=30)
         at.query_params["view"], at.query_params["list"] = "Track record", book
         at.run()
@@ -221,7 +221,7 @@ def test_the_page_once_the_record_has_begun(started):
         assert ("Against chance" in page) == (book in lt.RULES)
         head, rows = standing_rows(at)
         assert head == ["Portfolio", "1 day", "1 week", "This month", "3 months", "Since 28 Dec 2026", "Lead", "Largest fall"]
-        assert rows[0][0] == "Surge portfolio Main" and len([x for x in rows if len(x) > 1]) == 13
+        assert rows[0][0] == "Surge portfolio Main" and len([x for x in rows if len(x) > 1]) == 12
         past = open_record(book, record="past")
         assert "This is a test on old prices" in words(past) and "Against chance" not in words(past) and "The live record starts" not in words(past)
     for frequency in r.FREQUENCIES:
@@ -240,7 +240,6 @@ def test_the_evening_job_saves_every_file_and_only_adds(tmp_path, monkeypatch):
     prices = market().drop(pd.Timestamp("2026-12-25")).assign(NIFTY_500=100.0)
     monkeypatch.setattr(job, "closes", lambda names, start, last: prices.loc[start:last].copy())
     monkeypatch.setattr(job, "index_close", lambda: prices["NIFTY_500"])
-    monkeypatch.setattr(job, "large_companies", lambda: frozenset({"A00"}))
     monkeypatch.setattr(c, "load", lambda root=tmp_path, load=c.load: load(root))
     saved = ""
     for evening in ("2026-12-29", "2026-12-30", "2026-12-30", "2027-01-05"):
@@ -251,8 +250,6 @@ def test_the_evening_job_saves_every_file_and_only_adds(tmp_path, monkeypatch):
         saved = text
     data = c.load(tmp_path)
     assert list(data["track"].index[1:]) == list(pd.bdate_range("2026-12-28", "2027-01-04"))
-    held = data["holdings"]
-    assert "A00" in set(held[held.book == "monthly"].symbol) and "A00" not in set(held[held.book == "small"].symbol)
     assert not data["diary"].duplicated(["date", "book", "symbol"]).any() and data["diary"]["date"].nunique() == 6
     assert c.earned(data["diary"], "monthly").sum() == pytest.approx(data["track"]["monthly"].iloc[-1] - 100, abs=1e-3)
 
