@@ -142,10 +142,10 @@ def test_the_evening_job_saves_every_file_and_only_adds(tmp_path, monkeypatch):
     monkeypatch.setattr(c, "ROOT", tmp_path)
     monkeypatch.setattr(job, "UNIVERSE", tmp_path / "members.csv")
     prices = market().drop(pd.Timestamp("2026-12-25")).assign(NIFTY_500=100.0)
-    monkeypatch.setattr(job, "download", lambda names, start, last: prices.loc[start:last].copy())
+    monkeypatch.setattr(job, "closes", lambda names, start, last: prices.loc[start:last].copy())
     monkeypatch.setattr(c, "load", lambda root=tmp_path, load=c.load: load(root))
     saved = ""
-    for evening in ("2026-12-28", "2026-12-29", "2026-12-29", "2027-01-04"):
+    for evening in ("2026-12-29", "2026-12-30", "2026-12-30", "2027-01-05"):
         monkeypatch.setattr(job, "pd", _Clock(evening))
         job.main()
         text = (tmp_path / "diary.csv").read_text()

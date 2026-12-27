@@ -1,8 +1,9 @@
 name: Live Test Update
 
 on:
-  # 18:37 IST on trading days, after the close and clear of both other publishing jobs.
+  # 07:37 IST the morning after each session: the price file is ready around 01:00 IST. The 18:37 IST run catches up if that one was missed.
   schedule:
+    - cron: "7 2 * * 2-6"
     - cron: "7 13 * * 1-5"
   workflow_dispatch:
 

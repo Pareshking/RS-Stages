@@ -951,7 +951,7 @@ def page_live_test() -> None:
     started = track is not None and not track.empty
     colours = dict(zip(live_test.RULES, charts.SERIES))
     if not started:
-        write(ui.missing_notice("Starts at the close on 28 Dec 2026", "The lists below are fixed. Results appear after that day's update, in the evening."))
+        write(ui.missing_notice("Starts at the close on 28 Dec 2026", "The lists below are fixed. Results appear the next morning."))
     else:
         now = track.iloc[-1]
         write(ui.table(
@@ -1038,7 +1038,7 @@ def page_track_record() -> None:
         standings(mine, lists)
     else:
         write(ui.missing_notice(f"The live record starts at the close on {SINCE}",
-                                "Every portfolio's value is then saved each evening and never changed afterwards. Until then you can look at how Surge did in the past test."))
+                                "Every portfolio's value is then saved overnight and never changed afterwards. Until then you can look at how Surge did in the past test."))
 
     write('<div style="height:18px"></div>')
     state.setdefault("record_book", "Surge")
@@ -1052,7 +1052,7 @@ def page_track_record() -> None:
                                     format_func=lambda k: f"Live, since {SINCE}" if k == LIVE else f"Past test, {past.index[0]:%b %Y} to {past.index[-1]:%b %Y}") or LIVE
     track = live if kind == LIVE else past
     if len(track) < 2:
-        write(ui.missing_notice(f"{BOOKS[book]}: nothing recorded yet", f"The first values appear on the evening of {SINCE}."))
+        write(ui.missing_notice(f"{BOOKS[book]}: nothing recorded yet", f"The first values appear the morning after {SINCE}."))
         return
     _record_detail(track[[book, ALL, N500]], book, against, kind, past)
 
@@ -1120,8 +1120,8 @@ def _record_detail(track: pd.DataFrame, book: str, against: str, kind: str, past
     if kind == LIVE:
         _record_stocks(book)
     section("How it is recorded")
-    note("Each weekday evening, after the market closes, the day's values are added to files in this site's repository. A recorded day is never changed, and the file history shows "
-         "when each one was added. Prices are adjusted for splits; dividends are left out of Surge and the Nifty 500 and included in S1 to S6 and their comparison. S1 to S6 pay for buying and selling on the first day. "
+    note("The morning after each trading day, that day's values are added to files in this site's repository. A recorded day is never changed, and the file history shows "
+         "when each one was added. Prices are NSE closes adjusted for splits, or Screener's for a few small stocks. Dividends are left out everywhere. S1 to S6 pay for buying and selling on the first day. "
          "Every return above is worked out from those values.")
 
 
@@ -1237,7 +1237,7 @@ def page_surge_portfolio() -> None:
         write(ui.missing_notice("Not started yet", "It appears after the next daily update."))
         return
     if len(track) == 1:
-        write(ui.missing_notice("Starts at the close on 28 Dec 2026", "These are the first 20 stocks, 5% each. Results appear that evening."))
+        write(ui.missing_notice("Starts at the close on 28 Dec 2026", "These are the first 20 stocks, 5% each. Results appear the next morning."))
         ranked = table.set_index("symbol")
         first = climb.choose(ranked, "monthly", set())[1][: climb.SIZE]
         section("First 20 stocks")
