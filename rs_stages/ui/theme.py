@@ -218,7 +218,7 @@ a:focus-visible,summary:focus-visible,button:focus-visible,[tabindex]:focus-visi
 [data-testid="stButtonGroup"] button:hover{border-color:var(--rule-strong) !important;color:var(--ink) !important}
 [data-testid="stButtonGroup"] button[aria-checked="true"],[data-testid="stButtonGroup"] button[aria-pressed="true"]{background:var(--ink) !important;border-color:var(--ink) !important;color:#fff !important}
 .st-key-nav_page{margin:-4px 0 6px}
-.st-key-nav_page [role="radiogroup"]{gap:24px !important}
+.st-key-nav_page [role="radiogroup"]{gap:0 24px !important}
 .st-key-nav_page button,.st-key-nav_page button:hover{position:relative;border:0 !important;border-radius:0 !important;padding:6px 0 !important}
 .st-key-nav_page button p{font-size:.875rem !important}
 .st-key-nav_page [data-testid="stButtonGroup"] button[aria-checked="true"],.st-key-nav_page[data-testid] button[aria-checked="true"]{background:none !important;color:var(--ink) !important}
@@ -264,6 +264,10 @@ h1.ws-lead{padding:0 !important;font-size:clamp(2rem,1.1rem + 3vw,3.25rem) !impo
 .ws-facts>div>span:first-child{color:var(--sub)}.ws-facts>div>span:last-child{font-weight:640;text-align:right}
 /* --- tables ---------------------------------------------------------------- */
 .ws-scroll{overflow-x:auto;overscroll-behavior-x:contain}
+table.ws-cal{width:100%;min-width:720px;border-collapse:separate;border-spacing:2px;margin:0 !important;border:0;font-variant-numeric:tabular-nums}
+table.ws-cal th,table.ws-cal td{border:0 !important;padding:8px 6px !important;font-size:.8125rem;text-align:right;color:var(--ink);border-radius:3px}
+table.ws-cal thead th{font-weight:550;color:var(--sub)}
+table.ws-cal th:first-child{position:sticky;left:0;background:#fff;text-align:left;font-weight:640;padding-left:0 !important}
 table.ws-table{width:100%;border-collapse:separate;border-spacing:0;margin:0 !important;border:0}
 table.ws-table th,table.ws-table td{border:0 !important;border-bottom:1px solid var(--rule) !important;padding:9px 12px !important;font-size:.875rem;vertical-align:middle;text-align:left;font-weight:400;color:var(--ink)}
 table.ws-table thead th{font-size:.8125rem;font-weight:550;color:var(--sub);white-space:nowrap;border-bottom:1px solid var(--rule-strong) !important;padding-block:8px !important}
@@ -333,6 +337,7 @@ table.ws-table tbody th{position:sticky;left:0;background:#fff;z-index:1}
   .st-key-top>.st-key-nav_section{order:3;flex:1 0 100% !important}
   .st-key-top .st-key-nav_section [role="radiogroup"]{gap:22px}
   .st-key-top .st-key-nav_section button{padding:12px 0 !important}
+  .st-key-nav_page [role="radiogroup"]{gap:0 18px !important}
   .ws-lead{margin-top:6px}
   .ws-stage-key{grid-template-columns:repeat(2,minmax(0,1fr))}
   .ws-stages .fill{padding:0 6px;font-size:.875rem}

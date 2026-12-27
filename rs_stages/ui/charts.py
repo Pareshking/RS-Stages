@@ -85,6 +85,9 @@ def _series_js(series: Sequence[dict]) -> str:
         if spec.get("dashed"):
             options["lineStyle"] = 2
         kind = "AreaSeries" if area else "LineSeries"
+        if spec.get("bars"):                 # each point may carry its own colour
+            kind = "HistogramSeries"
+            options.pop("lineWidth")
         calls.append(
             f"s.push(chart.addSeries(LightweightCharts.{kind},{json.dumps(options)},{int(spec.get('pane', 0))}));"
             f"s[{index}].setData(d[{index}]);"
@@ -102,7 +105,7 @@ def line_chart(
 
     Each entry in ``series`` is ``{"data": [{"time","value"}, …], "name", "color", …}``.
     Optional: ``unit`` ("%", "₹" or ""), ``digits``, ``pane`` (0 on top), ``area``,
-    ``dashed``, ``last_value``. Series with no points are skipped rather than drawn
+    ``dashed``, ``last_value``, ``bars`` (a bar from zero instead of a line). Series with no points are skipped rather than drawn
     as an empty line.
     """
     drawable = [spec for spec in series if spec.get("data")]

@@ -30,7 +30,7 @@ def main() -> None:
     close = download(sorted(set(members) | owned), min(held["bought"].min(), last) - pd.Timedelta(days=560), last)
     index = close.pop("NIFTY_500").dropna()
     close = close.loc[close.index.isin(index.index)]
-    held, trades, track = climb.advance(held, trades, track, close, index, members)
+    held, trades, track = climb.advance(held, trades, track, close, index, members, new := [])
 
     whole = climb.complete(close, members)
     done = whole.index[[climb.friday(d) <= last for d in whole.index]]          # the week in progress has no score yet
@@ -45,6 +45,9 @@ def main() -> None:
     held.to_csv(climb.ROOT / "holdings.csv", index=False, float_format="%.6f")
     trades.to_csv(climb.ROOT / "trades.csv", index=False, float_format="%.6f")
     track.round(4).to_csv(climb.ROOT / "track.csv")
+    if new:                                                                     # only ever added to
+        diary = climb.ROOT / "diary.csv"
+        pd.DataFrame(new).to_csv(diary, mode="a", header=not diary.exists(), index=False, float_format="%.6f", date_format="%Y-%m-%d")
     print(f"scores for {week.date()}: {len(table)} of {len(members)}; portfolios up to {track.index[-1].date()}")
     print(track.tail(3).round(2).to_string())
 

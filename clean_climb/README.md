@@ -7,5 +7,8 @@ First called Clean Climb; the folder and module keep that name so the daily job 
 - `scores.csv`: every stock's score for the latest finished week. Score = 1-year return x efficiency ratio (net move over the sum of weekly moves), from 53 weekly closes.
 - `holdings.csv`, `trades.csv`, `track.csv`: paper portfolios bought at the 28 Dec 2026 close. `monthly` is the portfolio; `weekly` (top 20, changed every week) and `all` (every stock held equally) are for comparison.
 
+- `diary.csv` (from 28 Dec 2026): what `monthly` and `weekly` held each evening and what each stock earned that day. With the `(costs)` line, a day's gains add up to that day's change in `track.csv`.
+- `past.csv`: the same rules on old prices, made once by `scripts/surge_past.py`. A test, not a record.
+
 Recorded days in `track.csv` never change. The research behind it is in `docs/research/COMPARE_4S_2026-12-27.md` and `docs/research/IMPROVE_4S_2026-12-27.md`.
 A stock that stops trading leaves at its last price at the next review; the past tests assumed half of it was lost.

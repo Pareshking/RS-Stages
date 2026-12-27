@@ -163,6 +163,26 @@ def card(inner: str) -> str:
     return f'<div class="ws-card">{inner}</div>'
 
 
+def calendar_table(grid: pd.DataFrame, label: str) -> str:
+    """Years down, months across, each cell tinted by its sign and size. The figure carries its sign too."""
+    top = max(float(grid.iloc[:, :12].abs().max().max() or 0), 1.0)
+
+    def cell(value: Any, whole: bool) -> str:
+        value = to_float(value)
+        if not math.isfinite(value):
+            return "<td></td>"
+        share = 0 if whole else round(6 + 26 * min(abs(value) / top, 1))
+        tint = f"color-mix(in srgb,var({'--up' if value > 0 else '--down'}) {share}%,#fff)" if share and value else "none"
+        text = f"{value:+.1f}"
+        return f'<td style="background:{tint}">{f"<b>{text}</b>" if whole else text}</td>'
+
+    head = "".join(f'<th scope="col">{esc(c)}</th>' for c in grid.columns)
+    body = "".join(f'<tr><th scope="row">{esc(year)}</th>' + "".join(cell(v, i == 12) for i, v in enumerate(row)) + "</tr>"
+                   for year, row in zip(grid.index, grid.to_numpy()))
+    return (f'<div class="ws-scroll" tabindex="0" role="region" aria-label="{esc(label)}"><table class="ws-cal"><thead><tr><th scope="col">%</th>{head}</tr></thead>'
+            f"<tbody>{body}</tbody></table></div>")
+
+
 def section_title(title: str, link: str = "", href: str = "") -> str:
     link_html = f'<a class="ws-more" target="_self" href="{href}">{esc(link)}</a>' if link else ""
     return f'<div class="ws-h2-row"><h2 class="ws-h2">{esc(title)}</h2>{link_html}</div>'
