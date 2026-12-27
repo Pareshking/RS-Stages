@@ -13,7 +13,7 @@ from streamlit.testing.v1 import AppTest
 # look for tests/app.py. The entrypoint under test is the repository's own.
 ENTRYPOINT = str(Path(__file__).resolve().parent.parent / "app.py")
 
-VIEWS = ["Dashboard", "Screener", "Industries", "Market", "Movers", "Stock", "Live test", "Methodology"]
+VIEWS = ["Dashboard", "Screener", "Industries", "Market", "Movers", "Stock", "Clean Climb", "Climb portfolio", "Live test", "Methodology"]
 
 
 def test_production_navigation_survives_repeated_reruns():

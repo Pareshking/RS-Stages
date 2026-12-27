@@ -91,7 +91,7 @@ def _crons(text: str) -> list[str]:
 
 def test_the_publishing_workflows_are_the_ones_expected():
     """Another workflow that pushes would need its own place in this ordering."""
-    assert set(_pushing_workflows()) == {"real_data_audit.yml", "update_nse_universe.yml", "live_test.yml"}
+    assert set(_pushing_workflows()) == {"real_data_audit.yml", "update_nse_universe.yml", "live_test.yml", "climb.yml"}
 
 
 def test_no_two_publishing_workflows_share_a_fire_minute():
