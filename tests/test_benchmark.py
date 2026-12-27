@@ -3,21 +3,8 @@ import re
 import pandas as pd
 import pytest
 
-from rs_stages.data import INDEX_TICKERS, yfinance_symbol
 from rs_stages.market import breadth_history_from_trends
 from rs_stages.ui import charts
-
-
-def test_index_tickers_are_not_mapped_as_nse_symbols():
-    """An index carries no .NS suffix; the constituent mapper must not touch it."""
-    for ticker in INDEX_TICKERS.values():
-        assert ticker.startswith("^")
-        # The universe mapper would corrupt it, which is why indices bypass it.
-        assert yfinance_symbol(ticker) != ticker
-
-
-def test_nifty_500_is_the_configured_benchmark():
-    assert INDEX_TICKERS["NIFTY_500"] == "^CRSLDX"
 
 
 def _trend(n, ma, idx):

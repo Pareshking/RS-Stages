@@ -19,6 +19,7 @@ on:
       - "rs_stages/quant.py"
       - "rs_stages/screener.py"
       - "rs_stages/actions.py"
+      - "rs_stages/prices.py"
   workflow_dispatch:
     inputs:
       decision_date:
@@ -26,11 +27,11 @@ on:
         required: false
         type: string
       start_date:
-        description: 'Optional Yahoo history start (YYYY-MM-DD). Leave blank for automatic warm-up history.'
+        description: 'Optional price history start (YYYY-MM-DD). Leave blank for automatic warm-up history.'
         required: false
         type: string
       end_date:
-        description: 'Optional Yahoo history end (YYYY-MM-DD, exclusive). Leave blank for automatic end date.'
+        description: 'Optional price history end (YYYY-MM-DD, exclusive). Leave blank for automatic end date.'
         required: false
         type: string
 

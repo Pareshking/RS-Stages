@@ -59,9 +59,8 @@ A calendar window means all valid NSE observations whose dates fall within the s
 
 Production inputs:
 
-- `Close`: adjusted Close from yfinance with `auto_adjust=True`.
-- `High`: adjusted High from yfinance with `auto_adjust=True`.
-- `Volume`: share volume, already adjusted for splits by Yahoo.
+- `Close`, `High`, `Low`: NSE's prices as the Paresh repository publishes them, adjusted for splits, bonuses, demergers, rights issues and dividends of 10% or more.
+- `Volume`: share volume divided by the same adjustment.
 
 Open and Low are not required for core calculations.
 

@@ -35,10 +35,10 @@ No implementation may silently invent a missing mathematical definition. If the 
 
 ## 3. Market data and information boundary
 
-- Data source: yfinance.
-- `auto_adjust=True`.
+- Data source: NSE's daily file, adjusted to the Paresh repository's closes (`rs_stages/prices.py`), and no other (v2.6, D-2.6.0).
+- Adjusted for splits, bonuses, demergers, rights issues and dividends of 10% or more, not for ordinary dividends.
 - Core price inputs: adjusted Close and adjusted High.
-- Volume: as Yahoo gives it, already adjusted for splits.
+- Volume: divided by the same adjustment as that day's price.
 - Decisions are pre-market for the upcoming NSE session.
 - For decision session D, only information through the latest completed NSE session T may be used.
 - No upcoming/incomplete-session data may enter calculations.
@@ -750,11 +750,9 @@ Constraints:
 A benchmark index is published alongside the breadth history purely as a
 reference line on the Market page.
 
-- Ticker: `^CRSLDX` (Nifty 500), fetched with the same locked adjustment policy.
+- Nifty 500 closes, without dividends, from the Paresh repository.
 - It is **not** part of the analytical universe. No RS ranking, Stage
   classification, breakout condition or Action rule reads it.
-- Index tickers bypass `yfinance_symbol`, which maps NSE constituent symbols and
-  must stay locked to that job.
 - The index tracks 500 companies while breadth tracks the whole Nifty Total
   Market universe. A divergence between the two lines can therefore be
   composition rather than market behaviour, and the chart says so.

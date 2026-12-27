@@ -81,13 +81,10 @@ default) is checked against the audit workflow's own run history on GitHub,
 not against anything stored per-browser — it holds across every visitor at
 once, since the site is public with no login.
 
-### Provider ticker aliases
+### Prices
 
-The NSE universe remains authoritative. Provider-specific ticker differences are
-kept as explicit acquisition aliases. In particular, NSE currently identifies
-HEG Advanced Materials as `HEGAM`, while Yahoo still serves its NSE history as
-`HEG.NS`; the acquisition layer maps Yahoo's `HEG.NS` response back to the
-analytical `HEGAM` symbol. The universe is not renamed or silently substituted.
+Every price comes from the Paresh repository's nightly files of NSE prices (`rs_stages/prices.py`). Renamed stocks are already joined
+under today's symbol there.
 
 ## Validation Status
 

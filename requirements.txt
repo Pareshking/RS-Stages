@@ -1,6 +1,5 @@
 pandas
 numpy
-yfinance
 pytest
 streamlit
 matplotlib
