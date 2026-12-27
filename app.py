@@ -21,7 +21,7 @@ import streamlit as st
 from rs_stages.market import breadth_snapshot, industry_leadership
 from rs_stages.movers import rs_movers, transitions
 from rs_stages.quant import ma_10w_series, ma_30w_series
-from rs_stages import live_test, signal_card
+from rs_stages import climb, live_test, signal_card
 from rs_stages.screener import TREND_HEALTH_CONDITIONS, TREND_TEMPLATE_CONDITIONS, next_in_line
 from rs_stages.ui import charts
 from rs_stages.ui import components as ui
@@ -54,7 +54,7 @@ st.set_page_config(
 )
 st.markdown(theme.stylesheet(), unsafe_allow_html=True)
 
-VIEWS = ["Dashboard", "Setups", "Screener", "Industries", "Market", "Movers", "Stock", "Live test", "Methodology"]
+VIEWS = ["Dashboard", "Setups", "Screener", "Industries", "Market", "Movers", "Stock", "Clean Climb", "Climb portfolio", "Live test", "Methodology"]
 STAGE_ORDER = ["Stage 2", "Stage 3", "Stage 4", "Stage 1"]
 ACTION_ORDER = ["BUY★", "BUY", "HOLD", "WAIT", "WATCH★", "WATCH", "REDUCE", "SELL", "AVOID"]
 PAGE_SIZE = 50
@@ -1853,6 +1853,124 @@ def page_live_test() -> None:
     )
 
 
+def plain_table(columns: list[tuple[str, bool]], rows: list[list[str]]) -> str:
+    """columns: (title, right-aligned). Cells are ready HTML."""
+    side = [' class="right"' if right else "" for _, right in columns]
+    head = "".join(f"<th{c}>{ui.esc(t)}</th>" for c, (t, _) in zip(side, columns))
+    body = "".join("<tr>" + "".join(f"<td{c}>{v}</td>" for c, v in zip(side, row)) + "</tr>" for row in rows)
+    return ('<div class="ws-table-wrap"><div class="ws-scroll"><table class="ws-table">'
+            f"<thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div></div>")
+
+
+def number(text: str, value: float | None = None) -> str:
+    color = f' style="color:{theme.signed_color(value)};font-weight:600"' if value is not None else ""
+    return f'<span class="num"{color}>{text}</span>'
+
+
+def stock_link(symbol: str) -> str:
+    return f'<a target="_self" href="{ui.stock_href(symbol)}" style="color:var(--ink);font-weight:700;text-decoration:none">{ui.esc(symbol)}</a>'
+
+
+def page_clean_climb() -> None:
+    heading(
+        "Clean Climb",
+        "Which stocks rose a lot in the last year, and did it in a straight line? Updated after each week closes. "
+        "Separate from RS, Stage and Action, and not a recommendation.",
+    )
+    table = climb.load()["scores"]
+    if table is None or table.empty:
+        write(ui.missing_notice("No scores yet", "They appear after the next weekly update."))
+        return
+    table["zone"] = table["score"].map(climb.zone)
+    counts = table["zone"].value_counts()
+    write(ui.stat_row([ui.stat_card(z, f"{int(counts.get(z, 0))}", note=note, color=c) for (z, c), note in zip(
+        climb.ZONES.items(), ("score above 0.25", "0.15 to 0.25", "0.05 to 0.15", "below 0.05"))]))
+    st.write("")
+    pick = st.selectbox("Show", ["Top 50", *climb.ZONES], key="climb_zone")
+    table["place"] = range(1, len(table) + 1)
+    shown = table.head(50) if pick == "Top 50" else table[table["zone"] == pick]
+    stage = DATA.set_index("Symbol")["Stage_Label"]
+    rows = []
+    for r in shown.head(200).itertuples():
+        change = r.score - r.score_before
+        rows.append([
+            number(str(r.place)), stock_link(r.symbol), number(f"{r.score:.2f}"),
+            "\u2014" if pd.isna(change) else number(f"{change:+.2f}", change),
+            f"{ui.dot(climb.ZONES[r.zone])} {r.zone}", number(f"{r.gain * 100:+.0f}%", r.gain), number(f"{r.straight * 100:.0f}%"),
+            "Yes" if r.trend_ok else "No", ui.stage_cell(stage.get(r.symbol)),
+        ])
+    write(plain_table([("#", False), ("Stock", False), ("Score", True), ("Week change", True), ("Group", False), ("1-year return", True),
+                       ("Straightness", True), ("Trend intact", False), ("Stage", False)], rows))
+    if len(shown) > 200:
+        write(f'<div class="ws-note" style="margin-top:8px">First 200 of {len(shown)} shown.</div>')
+    st.write("")
+    write(
+        f'<div class="ws-note">Week ending {fmt_date(table["week"].iloc[0])}, {len(table)} stocks with a full year of prices. '
+        "<b>Score = 1-year return \u00d7 straightness</b>, from 53 weekly closes; a falling stock scores 0. Straightness is the year\u2019s "
+        "net move divided by all the weekly moves added up: 100% is a straight line. Trend intact: above the 200-day average (EMA) and within 20% "
+        "of the year\u2019s highest close. In past tests straightness made little difference compared with the plain 1-year return, so read a high score as "
+        "\u201cstrong stock\u201d, not as a safer one.</div>"
+    )
+
+
+def page_climb_portfolio() -> None:
+    heading(
+        "Climb portfolio",
+        "A paper portfolio of 20 stocks picked by the Clean Climb score, followed live from the 28 Dec 2026 close. "
+        "No real money, and not a recommendation.",
+    )
+    data = climb.load()
+    track, held, trades, table = data["track"], data["holdings"], data["trades"], data["scores"]
+    colours = {"monthly": "#1E8E5A", "weekly": "#2D6CDF", "all": "#1a1d21", "nifty500": "#B5781A"}
+    names = climb.BOOKS | {"nifty500": "Nifty 500"}
+    mine = None if held is None else held[(held["book"] == "monthly") & (held["symbol"] != climb.CASH)]
+    if track is None or table is None:
+        write(ui.missing_notice("Not started yet", "It appears after the next daily update."))
+        return
+    if len(track) == 1:
+        write(ui.missing_notice("Starts at the close on 28 Dec 2026", "The first 20 stocks are listed below. Results appear that evening."))
+        first = climb.choose(table.set_index("symbol"), "monthly", set())[1][:climb.SIZE]
+        by = table.set_index("symbol")["score"]
+        st.write("")
+        write(ui.card('<div style="font-weight:700;margin-bottom:10px">First 20 stocks, 5% each</div>'
+                      + ui.pill_row([(s, f"{by[s]:.2f}") for s in first])))
+    else:
+        now = track.iloc[-1]
+        notes = {"monthly": "the portfolio", "weekly": "top 20 only, changed every week", "all": "the fair comparison", "nifty500": "without dividends"}
+        write(ui.stat_row([ui.stat_card(names[k], f"{now[k] - 100:+.1f}%", note=notes[k], color=colours[k]) for k in names]))
+        fall = (track["monthly"] / track["monthly"].cummax() - 1).min() * 100
+        write(f'<div class="ws-note" style="margin-top:10px">As of {fmt_date(track.index[-1])}. Largest fall so far: {fall:.1f}%. '
+              f"Next review: week ending {fmt_date(climb.next_review(track.index[-1]))}.</div>")
+        st.write("")
+        points = lambda c: [{"time": f"{d:%Y-%m-%d}", "value": round(float(v), 2)} for d, v in track[c].items()]
+        st.iframe(charts.line_chart(
+            [{"data": points(k), "color": c, "last_value": True, "scale": "right", "dashed": k in ("all", "nifty500")} for k, c in colours.items()],
+            element_id="climb", height=300, unavailable="The chart could not be drawn in this environment."), height=316)
+        write('<div class="ws-note">Value of 100 put in. ' + " &nbsp; ".join(f"{ui.dot(c)} {names[k]}" for k, c in colours.items()) + "</div>")
+        st.write("")
+        place = {s: i for i, s in enumerate(table["symbol"], start=1)}
+        rows = [[stock_link(r.symbol), fmt_date(r.bought), number(f"{r.value / now['monthly'] * 100:.1f}%"),
+                 number(f"{(r.value / r.amount - 1) * 100:+.1f}%", r.value / r.amount - 1), number(str(place.get(r.symbol, "\u2014")))]
+                for r in mine.sort_values("value", ascending=False).itertuples()]
+        write(f'<div class="ws-eyebrow" style="margin-bottom:8px">Holding now \u00b7 {len(mine)} stocks</div>')
+        write(plain_table([("Stock", False), ("Bought", False), ("Share", True), ("Price change", True), ("Score place", True)], rows))
+        done = trades[trades["book"] == "monthly"].sort_values("sold", ascending=False)
+        if len(done):
+            st.write("")
+            write(f'<div class="ws-eyebrow" style="margin-bottom:8px">Sold \u00b7 {len(done)}, {(done["gain"] > 0).mean() * 100:.0f}% at a profit</div>')
+            write(plain_table([("Stock", False), ("Bought", False), ("Sold", False), ("Result after costs", True)],
+                              [[stock_link(r.symbol), fmt_date(r.bought), fmt_date(r.sold), number(f"{r.gain * 100:+.1f}%", r.gain)]
+                               for r in done.head(100).itertuples()]))
+    st.write("")
+    write(
+        '<div class="ws-note"><b>Rules.</b> Once a month, on the last Friday\u2019s scores: hold up to 20 stocks at 5% each when bought. Buy the highest '
+        "scores whose trend is intact. Sell when a stock drops below 90th place or its trend breaks. Orders fill at the next session\u2019s close, at "
+        "0.15% a side; no stock may stay above 15%. Prices are adjusted for splits, not dividends.<br><b>Past tests.</b> About 29% a year on the Nifty Total "
+        "Market since Nov 2021 with falls of up to 38%, and about 22% a year on the Nifty 500 since 2010 with falls of up to 45%, before tax. This rule was picked after "
+        "seeing that history, so expect less. Judge it on the live record here, against all stocks held equally.</div>"
+    )
+
+
 PAGES = {
     "Dashboard": page_dashboard,
     "Setups": page_setups,
@@ -1861,6 +1979,8 @@ PAGES = {
     "Market": page_market,
     "Movers": page_movers,
     "Stock": page_stock,
+    "Clean Climb": page_clean_climb,
+    "Climb portfolio": page_climb_portfolio,
     "Live test": page_live_test,
     "Methodology": page_methodology,
 }

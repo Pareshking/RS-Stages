@@ -1,0 +1,151 @@
+"""Clean Climb: how much a stock rose in a year, scaled by how straight the path was, and the paper portfolios that follow it.
+
+Not an input to any RS-Stages calculation. Closes are adjusted for splits, not for dividends.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parents[1] / "clean_climb"
+START = pd.Timestamp("2026-12-24")              # the first list; bought at the next session's close
+WEEKS, SIZE, COST, CAP = 52, 20, 0.0015, 0.15
+STAY = 90                                       # monthly book: sell below this place
+TREND, HIGH, NEAR = 200, 247, 0.80              # above the 200-day EMA and within 20% of the year's high
+STALE, MIN_COVERAGE = 5, 0.95
+ZONES = {"Strong climb": "#1E8E5A", "Steady climb": "#2D6CDF", "Weak climb": "#B5781A", "No climb": "#9aa1ac"}
+BOOKS = {"monthly": "Clean Climb 20", "weekly": "Weekly version", "all": "All stocks held equally"}
+CASH = "(cash)"
+
+
+def zone(score: float) -> str:
+    """Above 0.25 strong, 0.15 to 0.25 steady, 0.05 to 0.15 weak, below that none."""
+    return "Strong climb" if score > 0.25 else "Steady climb" if score >= 0.15 else "Weak climb" if score >= 0.05 else "No climb"
+
+
+def friday(day: pd.Timestamp) -> pd.Timestamp:
+    return day.to_period("W-FRI").end_time.normalize()
+
+
+def is_month_end_week(day: pd.Timestamp) -> bool:
+    """The week holding the month's last Friday."""
+    f = friday(day)
+    return (f + pd.Timedelta(days=7)).month != f.month
+
+
+def next_review(day: pd.Timestamp) -> pd.Timestamp:
+    """The first month-end Friday after the week of `day`."""
+    f = friday(day) + pd.Timedelta(days=7)
+    while not is_month_end_week(f):
+        f += pd.Timedelta(days=7)
+    return f
+
+
+def complete(close: pd.DataFrame, members: list[str]) -> pd.DataFrame:
+    """Sessions with a close for nearly every member already listed by then. New listings do not make old days incomplete."""
+    have = close.reindex(columns=members).notna()
+    return close[have.sum(axis=1) >= MIN_COVERAGE * have.cummax().sum(axis=1).clip(lower=1)]
+
+
+def scores(close: pd.DataFrame, day: pd.Timestamp) -> pd.DataFrame:
+    """Every stock's score on `day`, the last session of its week, from closes up to that day only."""
+    raw = close.loc[:day]
+    px = raw.ffill()
+    week = px.groupby(px.index.to_period("W-FRI")).tail(1).iloc[-(WEEKS + 1):]
+    if len(week) < WEEKS + 1:
+        raise ValueError("needs 53 weekly closes")
+    whole = week.notna().all()
+    gain = (week.iloc[-1] / week.iloc[0] - 1).where(whole)
+    walked = week.diff().iloc[1:].abs().sum()
+    straight = ((week.iloc[-1] - week.iloc[0]).abs() / walked.where(walked > 0)).where(whole)
+    last = px.iloc[-1]
+    trend = px.ewm(span=TREND, adjust=False, min_periods=TREND).mean().iloc[-1]
+    out = pd.DataFrame({"score": (gain * straight).clip(lower=0), "gain": gain, "straight": straight, "close": last})
+    fresh = raw.iloc[-(STALE + 1):].notna().any()
+    out["score"] = out["score"].where(fresh)
+    out["trend_ok"] = (last > trend) & (last >= NEAR * px.iloc[-HIGH:].max())
+    return out
+
+
+def choose(table: pd.DataFrame, book: str, held: set[str]) -> tuple[set[str], list[str]]:
+    """(stocks to keep, buying order) for one review."""
+    if book == "all":
+        return held, [] if held else list(table.index)
+    ok = table[(table["score"] > 0) & (table["trend_ok"] | (book == "weekly"))].sort_values("score", ascending=False, kind="stable")
+    stay = STAY if book == "monthly" else SIZE
+    return held & set(ok.index[:stay]), list(ok.index)
+
+
+def begin() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Holdings, closed trades and daily values before the first purchase: 100 in cash each."""
+    held = pd.DataFrame([dict(book=b, symbol=CASH, bought=START, amount=100.0, value=100.0) for b in BOOKS])
+    trades = pd.DataFrame(columns=["book", "symbol", "bought", "sold", "gain"])
+    return held, trades, pd.DataFrame({b: 100.0 for b in BOOKS} | {"nifty500": 100.0}, index=pd.DatetimeIndex([START], name="date"))
+
+
+def _trade(rows: dict, cash: float, book: str, table: pd.DataFrame, price: pd.Series, day: pd.Timestamp, sold: list) -> float:
+    """Sell, trim and buy at `price`, the close of `day`. rows: symbol -> [bought, amount, value]."""
+    keep, order = choose(table, book, set(rows))
+    for s in sorted(set(rows) - keep):
+        bought, amount, value = rows.pop(s)
+        cash += value * (1 - COST)
+        sold.append(dict(book=book, symbol=s, bought=bought, sold=day, gain=value * (1 - COST) / (amount * (1 + COST)) - 1))
+    total = cash + sum(r[2] for r in rows.values())
+    size = len(order) if book == "all" else SIZE
+    if book != "all":
+        for r in rows.values():
+            if r[2] > CAP * total:
+                extra = r[2] - CAP * total
+                r[1] *= 1 - extra / r[2]
+                r[2] -= extra
+                cash += extra * (1 - COST)
+    gone = {t["symbol"] for t in sold if t["sold"] == day and t["book"] == book}
+    buys = [s for s in order if s not in rows and s not in gone and pd.notna(price.get(s))][:max(size - len(rows), 0)]
+    if buys:
+        each = min(total / size, cash / (len(buys) * (1 + COST)))
+        for s in buys:
+            rows[s] = [day, each, each]
+        cash -= each * (1 + COST) * len(buys)
+    return cash
+
+
+def advance(held: pd.DataFrame, trades: pd.DataFrame, track: pd.DataFrame, close: pd.DataFrame, index: pd.Series,
+            members: list[str]) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Add every session after the last recorded one. Recorded days are never changed.
+
+    A stock's value is recomputed from its purchase day each time, so a split the provider corrects later heals itself."""
+    close = complete(close, members)
+    px = close.ffill()
+    index = index.reindex(close.index).ffill()
+    books = {b: {r.symbol: [r.bought, r.amount, r.value] for r in held[held.book == b].itertuples()} for b in BOOKS}
+    cash = {b: rows.pop(CASH)[2] for b, rows in books.items()}
+    sold, days = [], []
+    for day in close.index[close.index > track.index[-1]]:
+        before = close.index[close.index < day][-1]
+        table = scores(close, before).reindex(members) if friday(before) < friday(day) else None
+        now = {}
+        for b, rows in books.items():
+            for s, r in rows.items():
+                if s in px and r[0] in px.index and pd.notna(px.at[day, s]) and pd.notna(px.at[r[0], s]):
+                    r[2] = r[1] * px.at[day, s] / px.at[r[0], s]
+            if table is not None and (b == "weekly" or is_month_end_week(before)):
+                cash[b] = _trade(rows, cash[b], b, table, close.loc[day], day, sold)
+            now[b] = cash[b] + sum(r[2] for r in rows.values())
+        now["nifty500"] = 100 * index[day] / index.asof(START)
+        days.append(pd.Series(now, name=day))
+    if not days:
+        return held, trades, track
+    held = pd.DataFrame([dict(book=b, symbol=s, bought=r[0], amount=r[1], value=r[2]) for b, rows in books.items() for s, r in rows.items()]
+                        + [dict(book=b, symbol=CASH, bought=START, amount=cash[b], value=cash[b]) for b in BOOKS])
+    trades = pd.concat([trades, pd.DataFrame(sold)], ignore_index=True) if sold and len(trades) else pd.DataFrame(sold) if sold else trades
+    return held, trades, pd.concat([track, pd.DataFrame(days)]).rename_axis("date")
+
+
+def load(root: Path = ROOT) -> dict[str, pd.DataFrame | None]:
+    dates = {"holdings": ["bought"], "trades": ["bought", "sold"], "scores": ["week"]}
+    out = {k: pd.read_csv(root / f"{k}.csv", parse_dates=d) if (root / f"{k}.csv").exists() else None for k, d in dates.items()}
+    path = root / "track.csv"
+    out["track"] = pd.read_csv(path, index_col=0, parse_dates=True) if path.exists() else None
+    return out
