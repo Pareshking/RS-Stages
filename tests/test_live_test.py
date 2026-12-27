@@ -66,3 +66,10 @@ def test_nothing_before_the_entry_session():
     uni, close, _ = small()
     close.index = close.index - pd.Timedelta(days=10)
     assert lt.growth(close, uni["symbol"]).empty
+
+
+def test_every_listed_stock_is_recorded_every_session():
+    uni, close, picks = small()
+    out = lt.stock_days(lt.growth(close, uni["symbol"]), picks)
+    assert list(out.index) == list(DAYS) and set(out.columns) == set(picks.symbol)
+    assert out["A3"].tolist() == [1.0, 1.1, 1.1]

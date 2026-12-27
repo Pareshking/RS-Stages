@@ -61,6 +61,11 @@ def track(g: pd.DataFrame, universe: pd.DataFrame, picks: pd.DataFrame, index: p
     return out
 
 
+def stock_days(g: pd.DataFrame, picks: pd.DataFrame) -> pd.DataFrame:
+    """Value of 1 rupee in each listed stock, by session."""
+    return g[sorted(set(picks["symbol"]))].round(5).rename_axis("date")
+
+
 def append(old: pd.DataFrame | None, new: pd.DataFrame) -> pd.DataFrame:
     """Add sessions after the last recorded one. Recorded days are never changed."""
     if old is None or old.empty:

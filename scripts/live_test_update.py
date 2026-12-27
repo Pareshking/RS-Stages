@@ -31,6 +31,9 @@ def main() -> None:
     result = lt.append(old, lt.track(g, universe, picks, frame.get("NIFTY_500")))
     result.round(4).to_csv(lt.ROOT / "track.csv")
     g.iloc[-1].rename("growth").rename_axis("symbol").round(6).to_csv(lt.ROOT / "stocks.csv")
+    daily = lt.ROOT / "daily.csv"           # every listed stock, every session; recorded days never change
+    before = pd.read_csv(daily, index_col=0, parse_dates=True) if daily.exists() else None
+    lt.append(before, lt.stock_days(g, picks)).to_csv(daily)
     print(result.tail(3).round(2).T.to_string())
 
 
