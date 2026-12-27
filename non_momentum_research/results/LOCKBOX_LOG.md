@@ -5,3 +5,5 @@
 - 2026-12-27 01:31 UTC: opened for: five-year-window check of published strategies; no proof is claimed from it
 - 2026-12-27 01:33 UTC: opened for: re-check of two five-year-window results (costs, tradable names only)
 - 2026-12-27 01:33 UTC: opened for: five-year-window check of published strategies; no proof is claimed from it
+- 2026-12-27 04:50 UTC: opened for: past record of the live-test lists for the Track record page; no claim is made from it
+- 2026-12-27 04:53 UTC: opened for: past record of the live-test lists for the Track record page; no claim is made from it

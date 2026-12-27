@@ -84,6 +84,39 @@ def test_one_run_or_many_give_the_same_record_and_recorded_days_never_change():
     pd.testing.assert_frame_equal(after[2][:"2027-01-05"], whole[2][:"2027-01-05"], check_freq=False)
 
 
+def test_the_small_book_never_holds_a_large_company_and_surge_still_may():
+    held, trades, track = c.begin()
+    held, trades, track = c.advance(held, trades, track, market()[:"2026-12-28"], pd.Series(100.0, DAYS), NAMES, large=frozenset({"A00", "A03", "NOT LISTED"}))
+    names = {b: set(held[(held.book == b) & (held.symbol != c.CASH)].symbol) for b in ("monthly", "small")}
+    assert names["monthly"] == set(NAMES[:20]) and names["small"] == set(NAMES[:22]) - {"A00", "A03"}
+
+
+def test_half_the_money_leaves_after_a_weak_week_and_returns_after_a_strong_one():
+    close, index = market(), pd.Series(100.0, DAYS)
+    index.iloc[:] = np.linspace(100, 140, len(DAYS))
+    index["2027-01-06":"2027-01-19"] = 50.0                          # a Wednesday to a Tuesday two weeks later
+    def at(day):
+        held, _, track = c.begin()
+        held, _, track = c.advance(held, pd.DataFrame(), track, close[:day], index, NAMES)
+        return held[held.book == c.HALF].set_index("symbol")["value"], track
+    value, track = at("2027-01-08")
+    assert list(value.index) == [c.FUND] and np.allclose(track["half"], track["monthly"])       # the week is not over
+    value, track = at("2027-01-11")
+    whole = track.at[pd.Timestamp("2027-01-11"), "monthly"]
+    assert value[c.FUND] == pytest.approx(whole / 2) and value[c.CASH] == pytest.approx(whole / 2 * (1 - c.COST))
+    value, track = at("2027-01-22")
+    assert c.CASH in value.index                                     # strong since Wednesday, but the week has not ended
+    value, track = at("2027-01-25")
+    assert list(value.index) == [c.FUND] and track["half"].iloc[-1] == pytest.approx(value[c.FUND])
+
+
+def test_half_uses_nothing_after_its_day():
+    index = pd.Series(np.linspace(100, 140, len(DAYS)), DAYS)
+    later = index.copy()
+    later["2027-01-11":] = 1.0
+    pd.testing.assert_series_equal(c.weak(index)[:"2027-01-08"], c.weak(later)[:"2027-01-08"])
+
+
 def test_a_split_corrected_late_heals():
     close = market()
     late = close.copy()
@@ -116,3 +149,20 @@ def test_portfolio_page_after_it_has_started(tmp_path, monkeypatch):
     assert not at.exception
     page = " ".join(m.value for m in at.markdown)
     assert "Holding now" in page and "Sold" in page and "26 Feb 2027" in page
+
+
+def test_the_daily_job_reads_enough_prices_for_a_settled_average():
+    from scripts import climb_update
+    days = climb_update.HISTORY / 7 * 5 * 0.96                       # sessions, less holidays
+    assert (1 - 2 / (c.TREND + 1)) ** days < 0.001                   # what the first price still weighs in the 200-day average
+
+
+def test_the_large_list_must_be_about_100_companies(monkeypatch):
+    import io
+    from rs_stages import prices
+    lists = iter(["Symbol\n" + "\n".join(f"{a}{i}" for i in range(50)) for a in "XY"])
+    monkeypatch.setattr(prices, "fetch", lambda url: io.StringIO(next(lists)))
+    assert len(prices.large_companies()) == 100
+    monkeypatch.setattr(prices, "fetch", lambda url: io.StringIO("Symbol\nX1\n"))
+    with pytest.raises(SystemExit):
+        prices.large_companies()

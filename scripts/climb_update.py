@@ -6,9 +6,11 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rs_stages import climb  # noqa: E402
-from rs_stages.prices import closes  # noqa: E402
+from rs_stages.prices import closes, index_close, large_companies  # noqa: E402
 
 UNIVERSE = climb.ROOT.parent / "data" / "ind_niftytotalmarket_list.csv"
+
+HISTORY = 1500      # days of prices; with much less, the 200-day average is not settled and a borderline stock is sold in the wrong month
 
 
 def main() -> None:
@@ -16,10 +18,11 @@ def main() -> None:
     old = climb.load()
     members = sorted(s for s in pd.read_csv(UNIVERSE)["Symbol"].astype(str) if not s.startswith("DUMMY"))
     held, trades, track = climb.begin() if old["track"] is None else (old["holdings"], old["trades"], old["track"])
-    owned = set(held["symbol"]) - {climb.CASH}
-    close = closes(sorted(set(members) | owned), min(held["bought"].min(), last) - pd.Timedelta(days=560), last)
-    index = close.pop("NIFTY_500").dropna()
-    held, trades, track = climb.advance(held, trades, track, close, index, members, new := [])
+    owned = set(held["symbol"]) - {climb.CASH, climb.FUND}
+    close = closes(sorted(set(members) | owned), min(held["bought"].min(), last) - pd.Timedelta(days=HISTORY), last)
+    close = close.drop(columns="NIFTY_500")
+    index = index_close().dropna()[:last]                       # its whole history: the 200-day average needs it
+    held, trades, track = climb.advance(held, trades, track, close, index, members, new := [], large_companies())
 
     whole = climb.complete(close, members)
     done = whole.index[[climb.friday(d) <= last for d in whole.index]]          # the week in progress has no score yet

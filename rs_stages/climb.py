@@ -16,7 +16,9 @@ STAY = 90                                       # monthly book: sell below this 
 TREND, HIGH, NEAR = 200, 247, 0.80              # above the 200-day EMA and within 20% of the year's high
 STALE, MIN_COVERAGE = 5, 0.95
 ZONES = {"Strong surge": "#1E8E5A", "Steady surge": "#2D6CDF", "Weak surge": "#B5781A", "No surge": "#9aa1ac"}
-BOOKS = {"monthly": "Surge 20", "weekly": "Weekly version", "all": "All stocks held equally"}
+BOOKS = {"monthly": "Surge 20", "weekly": "Weekly version", "small": "Without the Nifty 100", "all": "All stocks held equally"}      # these buy stocks
+HALF = "half"                                   # follows `monthly`, with half its money in cash while the Nifty 500 is weak
+FUND = "(monthly)"                              # what `half` holds: a share of the monthly portfolio
 CASH = "(cash)"
 COSTS = "(costs)"
 
@@ -75,7 +77,7 @@ def choose(table: pd.DataFrame, book: str, held: set[str]) -> tuple[set[str], li
     if book == "all":
         return held, [] if held else list(table.index)
     ok = table[(table["score"] > 0) & (table["trend_ok"] | (book == "weekly"))].sort_values("score", ascending=False, kind="stable")
-    stay = STAY if book == "monthly" else SIZE
+    stay = SIZE if book == "weekly" else STAY
     return held & set(ok.index[:stay]), list(ok.index)
 
 
@@ -86,9 +88,10 @@ def earned(diary: pd.DataFrame, book: str) -> pd.Series:
 
 def begin() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Holdings, closed trades and daily values before the first purchase: 100 in cash each."""
-    held = pd.DataFrame([dict(book=b, symbol=CASH, bought=START, amount=100.0, value=100.0) for b in BOOKS])
+    held = pd.DataFrame([dict(book=b, symbol=CASH, bought=START, amount=100.0, value=100.0) for b in BOOKS]
+                        + [dict(book=HALF, symbol=FUND, bought=START, amount=100.0, value=100.0)])
     trades = pd.DataFrame(columns=["book", "symbol", "bought", "sold", "gain"])
-    return held, trades, pd.DataFrame({b: 100.0 for b in BOOKS} | {"nifty500": 100.0}, index=pd.DatetimeIndex([START], name="date"))
+    return held, trades, pd.DataFrame({b: 100.0 for b in (*BOOKS, HALF)} | {"nifty500": 100.0}, index=pd.DatetimeIndex([START], name="date"))
 
 
 def _trade(rows: dict, cash: float, book: str, table: pd.DataFrame, price: pd.Series, day: pd.Timestamp, sold: list) -> float:
@@ -117,17 +120,40 @@ def _trade(rows: dict, cash: float, book: str, table: pd.DataFrame, price: pd.Se
     return cash
 
 
+def weak(index: pd.Series) -> pd.Series:
+    """Days on which the Nifty 500 closed at or below its 200-day average. Give it the whole history: a short one bends the average."""
+    index = index.dropna()
+    return index <= index.ewm(span=TREND, adjust=False).mean()
+
+
+def half_step(fund: float, cash: float, move: float, is_weak: bool | None) -> tuple[float, float]:
+    """One day of `half`: the fund moves with the monthly portfolio, then changes size if the market turned. None: not a day for changes.
+
+    Cash is held only while the market is weak, so an empty cash box means fully invested. Between changes the two are left alone."""
+    fund *= move
+    if is_weak and not cash:
+        fund, cash = fund / 2, fund / 2 * (1 - COST)
+    elif is_weak is False and cash:
+        fund, cash = fund + cash / (1 + COST), 0.0
+    return fund, cash
+
+
 def advance(held: pd.DataFrame, trades: pd.DataFrame, track: pd.DataFrame, close: pd.DataFrame, index: pd.Series,
-            members: list[str], diary: list | None = None) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+            members: list[str], diary: list | None = None, large: frozenset[str] = frozenset()) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Add every session after the last recorded one. Recorded days are never changed.
 
-    `diary` collects what the two picking portfolios held each evening and what each stock earned that day, in the same rupees as
+    `large` are the Nifty 100 companies, which `small` leaves out. `index` is the Nifty 500 with its whole history.
+
+    `diary` collects what the picking portfolios held each evening and what each stock earned that day, in the same rupees as
     the track (100 put in). A day's gains, with the costs line, add up to that day's change.
 
     A stock's value is recomputed from its purchase day each time, so a split the provider corrects later heals itself."""
     close = complete(close, members)
     px = close.ffill()
+    soft = weak(index).reindex(close.index, method="ffill")
     index = index.reindex(close.index).ffill()
+    half = {r.symbol: r.value for r in held[held.book == HALF].itertuples()}
+    fund, spare = half.get(FUND, 0.0), half.get(CASH, 0.0)
     books = {b: {r.symbol: [r.bought, r.amount, r.value] for r in held[held.book == b].itertuples()} for b in BOOKS}
     cash = {b: rows.pop(CASH)[2] for b, rows in books.items()}
     sold, days = [], []
@@ -143,18 +169,21 @@ def advance(held: pd.DataFrame, trades: pd.DataFrame, track: pd.DataFrame, close
                     r[2] = r[1] * px.at[day, s] / px.at[r[0], s]
             gain = {s: r[2] - opened[s] for s, r in rows.items()}
             if table is not None and (b == "weekly" or is_month_end_week(before)):
-                cash[b] = _trade(rows, cash[b], b, table, close.loc[day], day, sold)
+                cash[b] = _trade(rows, cash[b], b, table.drop(index=large, errors="ignore") if b == "small" else table, close.loc[day], day, sold)
             now[b] = cash[b] + sum(r[2] for r in rows.values())
             if diary is not None and b != "all":
                 gain[COSTS] = now[b] - sum(opened.values()) - sum(gain.values())
                 value = {s: r[2] for s, r in rows.items()} | {CASH: cash[b]}
                 diary += [dict(date=day, book=b, symbol=s, value=value.get(s, 0.0), gain=gain.get(s, 0.0)) for s in [*dict.fromkeys([*value, *gain])]]
+        fund, spare = half_step(fund, spare, now["monthly"] / (days[-1] if days else track.iloc[-1])["monthly"], None if table is None else bool(soft[before]))
+        now[HALF] = fund + spare
         now["nifty500"] = 100.0 if buying is None or day <= buying else 100 * index[day] / index[buying]
         days.append(pd.Series(now, name=day))
     if not days:
         return held, trades, track
     held = pd.DataFrame([dict(book=b, symbol=s, bought=r[0], amount=r[1], value=r[2]) for b, rows in books.items() for s, r in rows.items()]
-                        + [dict(book=b, symbol=CASH, bought=START, amount=cash[b], value=cash[b]) for b in BOOKS])
+                        + [dict(book=b, symbol=CASH, bought=START, amount=cash[b], value=cash[b]) for b in BOOKS]
+                        + [dict(book=HALF, symbol=s, bought=START, amount=v, value=v) for s, v in ((FUND, fund), (CASH, spare)) if v])
     trades = pd.concat([trades, pd.DataFrame(sold)], ignore_index=True) if sold and len(trades) else pd.DataFrame(sold) if sold else trades
     return held, trades, pd.concat([track, pd.DataFrame(days)]).rename_axis("date")
 

@@ -53,7 +53,7 @@ filters (`?view=Screener&industry=Healthcare`, `?view=Stock&symbol=TCS`). Older 
 | Market | Overview (`Market`) | How many stocks take part, and how that moved. |
 | | `Industries` | Industries by median RS. |
 | | What changed (`Movers`) | Stocks that crossed a line between the last two closes, one kind at a time. |
-| Portfolios | `Track record` | How every paper portfolio is doing: by period, day, week, month, quarter and year. The live record and the past test are never joined into one figure. |
+| Portfolios | `Track record` | How every paper portfolio is doing: by period, day, week, month, quarter and year. One choice, live record or past test, applies to the whole page; the two are never joined into one figure. All portfolios start on the same day. Surge carries the "Main" tag and comes first; Surge weekly and S1 to S6 are called experiments. Beside any past figure the page says how the rule was chosen. |
 | | `Surge portfolio` | The 20-stock paper portfolio picked by surge score. |
 | | Surge scores (`Surge`) | Every stock's score. |
 | | `Live test` | Six fixed lists followed for a year. |

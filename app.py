@@ -73,13 +73,20 @@ SECTIONS = {
     "Guide": ["Methodology"],
 }
 SECTION_OF = {view: section for section, views in SECTIONS.items() for view in views}
-#: Page names as shown. The keys are the addresses older links already use.
-#: Every paper portfolio with a record: key -> name.
-BOOKS = {"Surge": "Surge portfolio", "Surge weekly": "Surge, changed every week"} | {k: name for k, (name, _) in live_test.RULES.items()}
+#: Every paper portfolio with a record: key -> name. The keys are used in links. MAIN is the one that matters; the rest are experiments beside it.
+MAIN = "Surge"
+VARIANTS = {
+    "Surge weekly": ("weekly", "Surge, changed every week", "It keeps only the 20 strongest stocks and is changed every week instead of once a month."),
+    "No large caps": ("small", "Surge without the 100 largest", "The same rules as Surge, but it never buys a Nifty 50 or Nifty Next 50 company."),
+    "Half cash": ("half", "Surge, half in cash in weak markets", "It holds what Surge holds. When the Nifty 500 ends a week below its 200-day average, half the money moves to cash. "
+                  "It goes back in once the index ends a week above it. The cash earns nothing here."),
+}
+BOOKS = {"Surge": "Surge portfolio"} | {k: name for k, (_, name, _) in VARIANTS.items()} | {k: name for k, (name, _) in live_test.RULES.items()}
 #: Pages whose numbers come from the paper portfolios' own daily jobs.
 PORTFOLIO_VIEWS = {"Track record", "Surge portfolio", "Live test"}
 #: Addresses used before the pages were renamed, so saved links still open.
 OLD_VIEWS = {"Clean Climb": "Surge", "Climb portfolio": "Surge portfolio"}
+#: Page names as shown. The keys are the addresses older links already use.
 PAGE_NAMES = {"Screener": "All stocks", "Market": "Overview", "Movers": "What changed", "Surge": "Surge scores"}
 STAGE_ORDER = ["Stage 2", "Stage 3", "Stage 4", "Stage 1"]
 ACTION_ORDER = ["BUY★", "BUY", "HOLD", "WAIT", "WATCH★", "WATCH", "REDUCE", "SELL", "AVOID"]
@@ -149,7 +156,7 @@ COMPANY = DATA.set_index("Symbol")["Company Name"].to_dict() if "Company Name" i
 # The address and the page stay in step both ways: a link, a bookmark or the Back
 # button changes the page, and moving around changes the address.
 def _address() -> tuple:
-    return tuple(st.query_params.get(k) for k in ("view", "symbol", "industry", "stage", "list"))
+    return tuple(st.query_params.get(k) for k in ("view", "symbol", "industry", "stage", "list", "record"))
 
 
 def _strongest() -> str:
@@ -162,7 +169,7 @@ def _strongest() -> str:
 
 state = st.session_state
 if state.get("_address") != _address():
-    view, symbol, industry, stage, ready_list = _address()
+    view, symbol, industry, stage, ready_list, kept_record = _address()
     view = OLD_VIEWS.get(view, view)
     state["view"] = view if view in VIEWS else "Dashboard"
     if symbol in COMPANY:
@@ -172,6 +179,8 @@ if state.get("_address") != _address():
     state["screener_stage"] = stage_display(stage) if stage in STAGE_ORDER else "All"
     if ready_list in BOOKS:
         state["record_book"] = ready_list
+    if kept_record in ("live", "past"):
+        state["record_kind"] = kept_record
     state["screener_preset"] = ready_list if ready_list in ("BUY", "SELL") else "All"
 state.setdefault("symbol", _strongest())
 
@@ -220,7 +229,7 @@ wanted = {} if VIEW == "Dashboard" and not st.query_params.get("view") else {"vi
 if VIEW == "Stock":
     wanted["symbol"] = state["symbol"]
 elif VIEW == OLD_VIEWS.get(st.query_params.get("view"), st.query_params.get("view")):
-    wanted |= {k: st.query_params[k] for k in ("industry", "stage", "list") if st.query_params.get(k)}
+    wanted |= {k: st.query_params[k] for k in ("industry", "stage", "list", "record") if st.query_params.get(k)}
 if dict(st.query_params) != wanted:
     st.query_params.from_dict(wanted)
 state["_address"] = _address()
@@ -230,9 +239,9 @@ state["_address"] = _address()
 CLOSE_ON = f"Prices are from the close on {fmt_date(SNAP.decision_date)}."
 
 
-def heading(title: str, subtitle: str = "") -> None:
+def heading(title: str, subtitle: str = "", tag: str = "") -> None:
     sub = f'<div class="ws-page-sub">{subtitle}</div>' if subtitle else ""
-    write(f'<h1 class="ws-page-title">{ui.esc(title)}</h1>{sub}')
+    write(f'<h1 class="ws-page-title">{ui.esc(title)}{" " + ui.tag(tag) if tag else ""}</h1>{sub}')
 
 
 def section(title: str, link: str = "", href: str = "") -> None:
@@ -1015,23 +1024,36 @@ def page_live_test() -> None:
 # --- Track record -----------------------------------------------------------
 ALL, N500, TRI = "All stocks equally", "Nifty 500", "Nifty 500 TRI"
 OTHER = {ALL: "all stocks held equally", N500: "the Nifty 500 without dividends", TRI: "the Nifty 500 TRI"}
-LIVE, PAST = "Live record", "Past test"
+LIVE, PAST = "live", "past"
 SINCE = "28 Dec 2026"
 
 
 TRI_FILE = pathlib.Path(__file__).resolve().parent / "data" / "nifty500_tri.csv"
 
 
-def records() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame | None]:
-    """(live Surge, live lists, past Surge) as daily values of 100, with the same line names everywhere."""
-    names = {"monthly": "Surge", "weekly": "Surge weekly", "all": ALL, "universe": ALL, "nifty500": N500}
+def book_title(book: str) -> str:
+    return f"{book} · {BOOKS[book]}" if book in live_test.RULES else BOOKS[book]
+
+
+def how_chosen(book: str) -> str:
+    """Why the past flatters this portfolio. Never leave it out beside a figure from the past test."""
+    if book == "S6":
+        return "The idea comes from a published paper, but we chose it after seeing these years, so expect less from it."
+    if book in live_test.RULES:
+        return "The rule is one of the best of 3,886 tried on these same years, so luck helped it a lot. Expect much less from it."
+    return "The rule was chosen after seeing these years, so expect less from it."
+
+
+def records() -> dict[str, tuple[pd.DataFrame, pd.DataFrame]]:
+    """For the live record and the past test: (Surge, the lists) as daily values of 100, with the same line names everywhere."""
+    names = {"monthly": MAIN} | {column: k for k, (column, _, _) in VARIANTS.items()} | {"all": ALL, "universe": ALL, "nifty500": N500}
     data, lists = climb.load(), live_test.load()[1]
     mine = pd.DataFrame() if data["track"] is None else data["track"].rename(columns=names)
     lists = pd.DataFrame() if lists is None else record.with_start(lists.rename(columns=names)[[*live_test.RULES, ALL, N500]])
-    past = pd.DataFrame() if data["past"] is None else data["past"].rename(columns=names)
+    past, past_lists = (pd.DataFrame() if t is None else t.rename(columns=names) for t in (data["past"], live_test.load_past()))
     tri = pd.read_csv(TRI_FILE, index_col="date", parse_dates=True)["tri"] if TRI_FILE.exists() else pd.Series(dtype=float)
-    mine, lists, past = (t if t.empty else t.assign(**{TRI: record.against_index(t, N500, tri)}) for t in (mine, lists, past))
-    return mine, lists, None if past.empty else past
+    mine, lists, past, past_lists = (t if t.empty else t.assign(**{TRI: record.against_index(t, N500, tri)}) for t in (mine, lists, past, past_lists))
+    return {LIVE: (mine, lists), PAST: (past, past_lists)}
 
 
 def points_ahead(value: float) -> str:
@@ -1048,54 +1070,65 @@ def period_name(day: pd.Timestamp, frequency: str, last: pd.Timestamp) -> str:
     return name + (", so far" if open_ else "")
 
 
-def standings(mine: pd.DataFrame, lists: pd.DataFrame) -> None:
-    """Every live portfolio on one table, each against all the stocks it could have picked."""
-    def line(frame: pd.DataFrame, column: str, name: str, against: str | None, link: str = "") -> list[str]:
-        got = record.summary(frame)
-        cell = lambda k: percent(got[k][column]) if k in got else theme.DASH  # noqa: E731
-        label = f'<a target="_self" href="{link}"><b>{ui.esc(name)}</b></a>' if link else ui.esc(name)
-        lead = points_ahead(got["Since the start"][column] - got["Since the start"][against]) if against else ""
-        return [label, cell("1 day"), cell("1 week"), cell("Month so far"), cell("3 months"), cell("Since the start"), lead, f"{record.worst_fall(frame[column])['fall']:.1f}%"]
+def standings(mine: pd.DataFrame, lists: pd.DataFrame, kind: str) -> None:
+    """Every portfolio on one table from the same first day, each against all the stocks it could have picked."""
+    a_year, whole = "A year, since the start", "Since the start"
+    if kind == LIVE:
+        looks, base = ("1 day", "1 week", "Month so far", "3 months", whole), whole
+        columns = [("1 day", True), ("1 week", True), ("This month", True), ("3 months", True), (f"Since {SINCE}", True), ("Lead", True)]
+        hidden, lead_is = (2, 3, 4, 7), "Points ahead of all the stocks it could have picked, held equally"
+    else:
+        looks, base = (whole, a_year), a_year
+        columns = [(f"Since {fmt_date(mine.index[0] if len(mine) else lists.index[0])}", True), ("A year", True), ("Lead a year", True)]
+        hidden, lead_is = (1,), "Points a year ahead of all the stocks it could have picked, held equally"
 
-    rows = []
-    for frame, keys, group in ((mine, ("Surge", "Surge weekly"), "All 750 stocks Surge picks from, equally"), (lists, tuple(live_test.RULES), "All 1,042 stocks S1 to S6 pick from, equally")):
-        if len(frame) < 2:
-            continue
-        found = [line(frame, k, BOOKS[k] if k.startswith("Surge") else f"{k} · {BOOKS[k]}", ALL, ui.query_href(view="Track record", list=k)) for k in keys]
-        rows += found + [line(frame, ALL, group, None)]
-    if len(mine) > 1:
-        known = mine.dropna(subset=[TRI])
-        with_dividends = len(known) == len(mine)          # one day short of the portfolios would compare different days
-        rows.append(line(mine, TRI, "Nifty 500 TRI, with dividends", None) if with_dividends else line(mine, N500, "Nifty 500, without dividends", None))
-    write(ui.table([("Portfolio", False), ("1 day", True), ("1 week", True), ("This month", True), ("3 months", True), (f"Since {SINCE}", True), ("Lead", True), ("Largest fall", True)],
-                   rows, "All paper portfolios", hide=(2, 3, 4, 7), help=("", "", "", "", "", "", "Points ahead of all the stocks it could have picked, held equally")))
+    def line(frame: pd.DataFrame, column: str, name: str, against: str | None = None) -> list[str]:
+        got = record.summary(frame)
+        lead = points_ahead(got[base][column] - got[base][against]) if against else ""
+        return [name, *(percent(got[k][column]) if k in got else theme.DASH for k in looks), lead, f"{record.worst_fall(frame[column])['fall']:.1f}%"]
+
+    def portfolios(frame: pd.DataFrame, keys) -> list[list[str]]:
+        link = lambda k: ui.query_href(view="Track record", list=k, record=kind)  # noqa: E731
+        return [line(frame, k, f'<a target="_self" href="{link(k)}"><b>{ui.esc(book_title(k))}</b></a>' + (f" {ui.tag('Main')}" if k == MAIN else ""), ALL)
+                for k in keys] if len(frame) > 1 else []
+
+    sizes = (" 750", " 1,042") if kind == LIVE else ("", "")          # in the past the number changed from year to year
+    held = [line(frame, ALL, name) for frame, name in ((mine, f"All{sizes[0]} stocks Surge picks from"), (lists, f"All{sizes[1]} stocks S1 to S6 pick from")) if len(frame) > 1]
+    if len(mine) > 1:                                     # one day short of the portfolios would compare different days
+        held.append(line(mine, TRI, "Nifty 500 TRI, with dividends") if mine[TRI].notna().all() else line(mine, N500, "Nifty 500, without dividends"))
+    rows = [*portfolios(mine, [MAIN]), "Experiments, for comparison only", *portfolios(mine, VARIANTS), *portfolios(lists, live_test.RULES),
+            "No picking: all stocks held equally, or the index", *held]
+    write(ui.table([("Portfolio", False), *columns, ("Largest fall", True)], rows, "All paper portfolios", hide=hidden, help=("",) * len(columns) + (lead_is,)))
 
 
 def page_track_record() -> None:
-    mine, lists, past = records()
-    started = len(mine) > 1 or len(lists) > 1
-    heading("Track record", "How every paper portfolio is doing, against simply holding all the stocks it could have picked. No real money.")
-    dates = [t.index[-1] for t in (mine, lists) if len(t)]
-    warn_if_old(min(dates, default=None), "portfolio values")
-    if started:
-        standings(mine, lists)
-    else:
-        write(ui.missing_notice(f"The live record starts at the close on {SINCE}",
-                                "Every portfolio's value is then saved overnight and never changed afterwards. Until then you can look at how Surge did in the past test."))
+    kept = records()
+    started = any(len(t) > 1 for t in kept[LIVE])
+    heading("Track record", "Surge is the main portfolio. The others are experiments, kept to compare it with. All are on paper, with no real money.")
+    warn_if_old(min((t.index[-1] for t in kept[LIVE] if len(t)), default=None), "portfolio values")
+    usual = LIVE if started or not any(len(t) for t in kept[PAST]) else PAST
+    state.setdefault("record_kind", usual)
+    write('<div style="height:8px"></div>')
+    span = next((f", {t.index[0]:%b %Y} to {t.index[-1]:%b %Y}" for t in kept[PAST] if len(t)), "")
+    kind = st.segmented_control("Record", [LIVE, PAST], key="record_kind", format_func=lambda k: f"Live, since {SINCE}" if k == LIVE else f"Past test{span}") or usual
+    mine, lists = kept[kind]
+    if len(mine) > 1 or len(lists) > 1:
+        standings(mine, lists, kind)
+        if kind == PAST:
+            begins = "" if started else f" The live record starts at the close on {SINCE}."
+            note('<div style="margin-top:10px"><b>Old prices, not a record.</b> Every rule here was chosen after seeing these years, so expect less from all of them. '
+                 "S1 to S5 are flattered most: they are the best of 3,886 rules tried. S6 comes from a published paper." + begins + "</div>")
+            note("Surge is reviewed once a month, S1 to S6 only once a year. S1 to S6 also pay more to trade: 0.22% to 0.87% each way, by company size, against 0.15% for Surge.")
 
     write('<div style="height:18px"></div>')
-    state.setdefault("record_book", "Surge")
+    state.setdefault("record_book", MAIN)
     left, right = st.columns([5, 2], vertical_alignment="bottom")
-    book = left.segmented_control("Portfolio", list(BOOKS), key="record_book") or "Surge"
+    book = left.segmented_control("Portfolio", list(BOOKS), key="record_book", format_func=lambda k: f"{k} · main" if k == MAIN else k) or MAIN
     against = right.selectbox("Compare with", [TRI, ALL, N500], key="record_against", help="TRI is the index with dividends put back in.")
-    live = mine if book.startswith("Surge") else lists
-    kind = LIVE
-    if book in ("Surge", "Surge weekly") and past is not None:
-        kind = st.segmented_control("Record", [LIVE, PAST], default=PAST if len(live) < 2 else LIVE, key="record_kind",
-                                    format_func=lambda k: f"Live, since {SINCE}" if k == LIVE else f"Past test, {past.index[0]:%b %Y} to {past.index[-1]:%b %Y}") or LIVE
-    track = live if kind == LIVE else past
+    track, past = (lists if book in live_test.RULES else mine), kept[PAST][book in live_test.RULES]
     if len(track) < 2:
-        write(ui.missing_notice(f"{BOOKS[book]}: nothing recorded yet", f"The first values appear the morning after {SINCE}."))
+        write(ui.missing_notice(f"{book_title(book)}: nothing recorded yet", f"The live record starts at the close on {SINCE}. Each day's value is then saved overnight and never changed. "
+                                "Until then, choose the past test above.") if kind == LIVE else ui.missing_notice(f"{book_title(book)}: no past test", "Its file is missing."))
         return
     track = track[[book, ALL, N500, TRI]]
     if against == TRI:
@@ -1103,17 +1136,20 @@ def page_track_record() -> None:
         if len(track) < 2:
             write(ui.missing_notice("The Nifty 500 TRI is not published yet for these days", "Choose another comparison, or look again tomorrow."))
             return
-    _record_detail(track, book, against, kind, past)
+    _record_detail(track, book, against, kind, None if past.empty else past)
 
 
 def _record_detail(track: pd.DataFrame, book: str, against: str, kind: str, past: pd.DataFrame | None) -> None:
     got, last, total = record.summary(track), track.index[-1], track.iloc[-1] - 100
     lead, days = total[book] - total[against], len(track) - 1
     since = SINCE if kind == LIVE else fmt_date(track.index[0])
-    name, other = BOOKS[book], OTHER[against]
+    name, other = book_title(book), OTHER[against]
     section(f"{name}: {total[book]:+.1f}% since {since}")
-    note(f"{abs(lead):.1f} points {'ahead of' if lead >= 0 else 'behind'} {other}, after costs, before tax. Up to {fmt_date(last)}, {days:,} session{'s' if days != 1 else ''}."
-         + (" <b>This is a test on old prices, not a record.</b> The rule was chosen after seeing this history, so expect less from it." if kind == PAST else "")
+    role = "The main portfolio." if book == MAIN else "An experiment, for comparison only."
+    if book in VARIANTS:
+        note(VARIANTS[book][2])
+    note(f"<b>{role}</b> {abs(lead):.1f} points {'ahead of' if lead >= 0 else 'behind'} {other}, after costs, before tax. Up to {fmt_date(last)}, {days:,} session{'s' if days != 1 else ''}."
+         + (f" <b>This is a test on old prices, not a record.</b> {how_chosen(book)}" if kind == PAST else "")
          + (" The TRI counts dividends and the portfolio's figures leave out ordinary ones, so this comparison is a little hard on the portfolio." if against == TRI else ""))
     fall, their_fall = record.worst_fall(track[book]), record.worst_fall(track[against])
     months = record.by_period(track, "Monthly")
@@ -1167,8 +1203,14 @@ def _record_detail(track: pd.DataFrame, book: str, against: str, kind: str, past
     write(ui.calendar_table({"Portfolio": grids[book], "Comparison": grids[against], "Lead": grids[book] - grids[against]}[view], f"Calendar returns, {view.lower()}"))
 
     _record_risk(track, book, against, other, kind, past)
-    if kind == LIVE:
-        _record_stocks(book)
+    if kind == PAST:
+        section("How the test was made")
+        again = {MAIN: "reviewed once a month", "No large caps": "reviewed once a month", "Surge weekly": "changed every week", "Half cash": "checked every week"}.get(book, "picked again once a year, with no changes in between")
+        cost = "0.22% to 0.87% of each trade, by company size" if book in live_test.RULES else "0.15% of each trade"
+        note(f"Every portfolio starts with ₹100 at the close on {since} and buys at the next session's close. This one is then {again}. It pays {cost}, both when buying "
+             "and when selling. Ordinary dividends are left out everywhere except in the Nifty 500 TRI. The test is never joined to the live record.")
+        return
+    _record_stocks(book)
     section("How it is recorded")
     note("The morning after each trading day, that day's values are added to files in this site's repository. A recorded day is never changed, and the file history shows "
          "when each one was added. Prices are NSE closes adjusted for splits, or Screener's for a few small stocks. Ordinary dividends are left out everywhere except in the Nifty 500 TRI, which NSE publishes with them. S1 to S6 pay for buying and selling on the first day. "
@@ -1188,7 +1230,7 @@ def _record_risk(track: pd.DataFrame, book: str, against: str, other: str, kind:
         text = (f"Over {check['months']} months the lead averaged {check['average']:+.1f} points a month. "
                 + ("A lead this steady would rarely come from luck alone" if check["t"] >= 2 else "A lead this uneven can still come from luck")
                 + f" (it is {check['t']:.1f} times its margin of error; 2 is the usual bar)."
-                + (" But this rule was picked from many after seeing these years, so the test flatters it. Only the live record can settle it." if kind == PAST else ""))
+                + (" But it was chosen after seeing these years, so the test flatters it. Only the live record can settle it." if kind == PAST else ""))
     note(text)
     if kind == LIVE and past is not None and book in past:
         band = record.usual_range(past[book], days)
@@ -1196,8 +1238,9 @@ def _record_risk(track: pd.DataFrame, book: str, against: str, other: str, kind:
             now = track[book].iloc[-1] - 100
             place = "inside" if band[0] <= now <= band[2] else "below" if now < band[0] else "above"
             note(f"<b>On course?</b> After {days} session{'s' if days != 1 else ''}, the past test stood between {band[0]:+.1f}% and {band[2]:+.1f}% in 8 cases out of 10. "
-                 f"The live record is at {now:+.1f}%, {place} that range.")
-    if book in live_test.RULES:
+                 f"The live record is at {now:+.1f}%, {place} that range."
+                 + (" The live list paid for both buying and selling on the first day, so it starts a little low." if book in live_test.RULES else ""))
+    if kind == LIVE and book in live_test.RULES:                         # the random lists exist only beside the live ones
         rank = live_test.load()[1][f"{book}_rank"].iloc[-1]
         note(f"<b>Against chance:</b> it is ahead of {rank:.0f} of 100 lists of the same size picked at random.")
     numbers = record.risk(track, book, against)
@@ -1214,11 +1257,15 @@ def _record_risk(track: pd.DataFrame, book: str, against: str, other: str, kind:
 def _record_stocks(book: str) -> None:
     """Which stocks made the return, in points of the money put in."""
     data = climb.load()
+    if book == "Half cash":
+        section("Which stocks made it")
+        note("It holds the same stocks as Surge, in smaller amounts when half is in cash. Choose Surge above to see them.")
+        return
     if book in live_test.RULES:
         picks, _, grown = live_test.load()
         made = None if grown is None else live_test.earned(picks, grown, book)
     else:
-        key = "monthly" if book == "Surge" else "weekly"
+        key = "monthly" if book == MAIN else VARIANTS[book][0]
         made = None if data["diary"] is None else climb.earned(data["diary"], key)
     if made is None or made.empty:
         return
@@ -1278,7 +1325,7 @@ def page_surge_scores() -> None:
 
 
 def page_surge_portfolio() -> None:
-    heading("Surge portfolio", "A paper portfolio of 20 stocks picked by surge score, followed live from the 28 Dec 2026 close. No real money.")
+    heading("Surge portfolio", "A paper portfolio of 20 stocks picked by surge score, followed live from the 28 Dec 2026 close. No real money.", "Main")
     data = climb.load()
     track, held, trades, table = data["track"], data["holdings"], data["trades"], data["scores"]
     colours = {"monthly": charts.SERIES[0], "weekly": charts.SERIES[1], "all": charts.INK, "nifty500": charts.SERIES[2]}

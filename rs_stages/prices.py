@@ -21,6 +21,7 @@ PACK = RELEASE + "nse_raw_pack.parquet"           # NSE's daily files as printed
 REPORT = RELEASE + "nse_long_report.json"         # says which old symbols were joined to today's
 BHAVCOPY = "https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_{:%Y%m%d}_F_0000.csv.zip"
 INDEX = "https://raw.githubusercontent.com/pareshking/paresh/main/data/benchmarks.csv"
+LARGE = ["https://raw.githubusercontent.com/pareshking/paresh/main/data/indices/" + f for f in ("ind_nifty50list.csv", "ind_niftynext50list.csv")]
 TRI = "https://www.niftyindices.com/BackPage/getTotalReturnIndexString"          # what the index site's own Historical Data page asks
 SERIES = {"EQ": 0, "BE": 1, "RR": 1, "IV": 1, "BZ": 2, "T0": 3, "SM": 4, "ST": 4, "SZ": 5}        # the first one traded that day is used
 MAX_DAYS = 15       # days asked of NSE in one run; more means Paresh's Saturday file has stopped
@@ -44,6 +45,14 @@ def fetch(url: str | urllib.request.Request) -> io.BytesIO:
 def index_close() -> pd.Series:
     """The Nifty 500's closes, without dividends."""
     return pd.read_csv(fetch(INDEX), index_col="date", parse_dates=True)["nifty500"].dropna()
+
+
+def large_companies() -> frozenset[str]:
+    """Today's Nifty 100: the Nifty 50 and the Next 50."""
+    names = frozenset(s for url in LARGE for s in pd.read_csv(fetch(url))["Symbol"].astype(str).str.strip())
+    if not 95 <= len(names) <= 105:                       # a demerger can add a stock for a few days
+        raise SystemExit(f"The Nifty 100 has {len(names)} companies; expected about 100.")
+    return names
 
 
 def total_return_index(start: pd.Timestamp, end: pd.Timestamp) -> pd.Series:
