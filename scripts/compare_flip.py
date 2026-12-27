@@ -1,6 +1,6 @@
 """Does a short weekly trend-flip signal predict returns, or improve Clean Climb? Four look-alikes of a flip counter, fixed in advance.
 
-    python scripts/flip_test.py PARESH_REPO PRICE_DIR LIST
+    python scripts/compare_flip.py PARESH_REPO PRICE_DIR LIST
 """
 from __future__ import annotations
 
