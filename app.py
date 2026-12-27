@@ -39,7 +39,7 @@ if _changed := tuple(sorted((str(path), path.stat().st_mtime_ns) for path in (pa
                             if path.stat().st_mtime > _started)):
     use_current_files(_changed)
 
-from rs_stages import climb, live_test, record, signal_card
+from rs_stages import climb, live_test, prices, record, signal_card
 from rs_stages.market import breadth_snapshot, industry_leadership
 from rs_stages.movers import rs_movers, transitions
 from rs_stages.quant import ma_10w_series, ma_30w_series
@@ -76,6 +76,8 @@ SECTION_OF = {view: section for section, views in SECTIONS.items() for view in v
 #: Page names as shown. The keys are the addresses older links already use.
 #: Every paper portfolio with a record: key -> name.
 BOOKS = {"Surge": "Surge portfolio", "Surge weekly": "Surge, changed every week"} | {k: name for k, (name, _) in live_test.RULES.items()}
+#: Pages whose numbers come from the paper portfolios' own daily jobs.
+PORTFOLIO_VIEWS = {"Track record", "Surge portfolio", "Live test"}
 #: Addresses used before the pages were renamed, so saved links still open.
 OLD_VIEWS = {"Clean Climb": "Surge", "Climb portfolio": "Surge portfolio"}
 PAGE_NAMES = {"Screener": "All stocks", "Market": "Overview", "Movers": "What changed", "Surge": "Surge scores"}
@@ -225,6 +227,9 @@ state["_address"] = _address()
 
 
 # --- shared fragments -------------------------------------------------------
+CLOSE_ON = f"Prices are from the close on {fmt_date(SNAP.decision_date)}."
+
+
 def heading(title: str, subtitle: str = "") -> None:
     sub = f'<div class="ws-page-sub">{subtitle}</div>' if subtitle else ""
     write(f'<h1 class="ws-page-title">{ui.esc(title)}</h1>{sub}')
@@ -289,7 +294,18 @@ def flag(frame: pd.DataFrame, column: str) -> pd.Series:
     return frame[column].fillna(False).astype(bool)
 
 
+def warn_if_old(newest, what: str = "prices") -> None:
+    """Say so when an update has been missed: the site then keeps its last good data."""
+    if newest is None or pd.isna(newest) or not prices.is_old(newest):
+        return
+    advice = "Prices and labels may have changed since then." if what == "prices" else "Values may have changed since then."
+    write(f'<div class="ws-missing ws-old" role="status"><b>Old {what}: last updated for the close on {fmt_date(newest)}</b><br>'
+          f"A daily update was missed, or the market was closed for several days. {advice}</div>")
+
+
 missing("v24_fields")
+if VIEW not in PORTFOLIO_VIEWS:       # those check their own dates
+    warn_if_old(SNAP.decision_date)
 
 
 # --- Today ------------------------------------------------------------------
@@ -544,7 +560,7 @@ def page_industries() -> None:
         return
     enough = industries[industries["Stocks"] >= MIN_INDUSTRY]
     top, bottom = enough["Industry"].iloc[0], enough["Industry"].iloc[-1]
-    heading("Industries", f"{ui.esc(top)} is the strongest and {ui.esc(bottom)} the weakest, by the middle stock's relative strength.")
+    heading("Industries", f"{ui.esc(top)} is the strongest and {ui.esc(bottom)} the weakest, by the middle stock's relative strength. {CLOSE_ON}")
 
     controls = st.columns(2)
     sort_label = controls[0].selectbox("Sort by", list(INDUSTRY_SORTS), key="industry_sort")
@@ -572,7 +588,7 @@ def page_industries() -> None:
 # --- Market -----------------------------------------------------------------
 def page_market() -> None:
     history = breadth_frame()
-    heading("Market overview", "How many stocks are taking part. It describes the market up to the last close; it does not predict direction.")
+    heading("Market overview", "How many stocks are taking part. It describes the market up to the last close; it does not predict direction. " + CLOSE_ON)
     cards = [ui.stat_card("Above the 30-week line", fmt_pct(BREADTH["pct_above_ma_30w"], 0, signed=False), note=f"{BREADTH['above_ma_30w']:,} stocks")]
     if BREADTH["has_ma_10w"]:
         cards.append(ui.stat_card("Above the 10-week line", fmt_pct(BREADTH["pct_above_ma_10w"], 0, signed=False), note=f"{BREADTH['above_ma_10w']:,} stocks"))
@@ -892,7 +908,7 @@ SETUPS = {
 
 
 def page_setups() -> None:
-    heading("Setups", "Lists of stocks whose price pattern may come before a move. Some have already risen a lot; each list says which kind it is.")
+    heading("Setups", "Lists of stocks whose price pattern may come before a move. Some have already risen a lot; each list says which kind it is. " + CLOSE_ON)
     if missing("v22_fields"):
         return
     label = st.segmented_control("Setup", list(SETUPS), default="Trend template", key="setups_group") or "Trend template"
@@ -949,6 +965,8 @@ def page_live_test() -> None:
     heading("Live test", "Six stock lists fixed on 28 Dec 2026 and followed on paper for a year, to see whether good past results were skill or luck.")
     picks, track, grown = live_test.load()
     started = track is not None and not track.empty
+    if started:
+        warn_if_old(track.index[-1], "portfolio values")
     colours = dict(zip(live_test.RULES, charts.SERIES))
     if not started:
         write(ui.missing_notice("Starts at the close on 28 Dec 2026", "The lists below are fixed. Results appear the next morning."))
@@ -1034,6 +1052,8 @@ def page_track_record() -> None:
     mine, lists, past = records()
     started = len(mine) > 1 or len(lists) > 1
     heading("Track record", "How every paper portfolio is doing, against simply holding all the stocks it could have picked. No real money.")
+    dates = [t.index[-1] for t in (mine, lists) if len(t)]
+    warn_if_old(min(dates, default=None), "portfolio values")
     if started:
         standings(mine, lists)
     else:
@@ -1236,6 +1256,7 @@ def page_surge_portfolio() -> None:
     if track is None or table is None:
         write(ui.missing_notice("Not started yet", "It appears after the next daily update."))
         return
+    warn_if_old(track.index[-1], "portfolio values")
     if len(track) == 1:
         write(ui.missing_notice("Starts at the close on 28 Dec 2026", "These are the first 20 stocks, 5% each. Results appear the next morning."))
         ranked = table.set_index("symbol")

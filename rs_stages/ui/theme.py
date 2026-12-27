@@ -240,6 +240,7 @@ h1.ws-page-title{padding:0 !important;font-size:clamp(1.625rem,1.3rem + 1.2vw,2.
 .ws-foot a{border-bottom:1px solid var(--rule-strong)}
 .ws-missing{background:var(--wash);border-radius:8px;padding:16px 18px;font-size:.875rem;color:var(--sub);line-height:1.6}
 .ws-missing b{color:var(--ink)}
+.ws-old{background:var(--amber-bg);color:var(--ink);margin:4px 0 18px}
 .ws-card{border-top:1px solid var(--rule);padding:16px 0 4px}
 .ws-dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex:none}
 /* --- today: headline ----------------------------------------------------- */
