@@ -881,14 +881,13 @@ SETUPS = {
     ),
     "Contracting base": (
         ui.SETUP_COLUMNS,
-        "Stage 2 stocks whose price swings have shrunk to 0.60× or less and whose volume has dried to 0.80× or less. Minervini's pattern, our "
-        "detector. In our tests these did about as well as other Stage 2 stocks, not better.",
+        "Stage 2 stocks whose price swings have shrunk to 0.60× or less and whose volume has dried to 0.80× or less. Minervini's pattern, our detector.",
         lambda f: f[flag(f, "VCP_Setup")],
     ),
     "Stage 1 ready": (
         ui.READY_COLUMNS,
         "Stocks that stopped falling and meet 4 or 5 of five conditions: 30-week line no longer falling, RS 50 or more, tighter range, "
-        "quieter volume, price above the 10-week line. In our tests they still trailed the market over the next three months, so watch, don't rush.",
+        "quieter volume, price above the 10-week line.",
         lambda f: f[pd.to_numeric(f["Stage1_Readiness"], errors="coerce") >= 4],
     ),
     "Next in line": (
@@ -900,11 +899,23 @@ SETUPS = {
     ),
     "Stacked (2+)": (
         ui.STACKED_COLUMNS,
-        "Stocks that meet two or more of the first four conditions at once. More agreement, but not tested as a buying rule.",
+        "Stocks that meet two or more of the first four conditions at once.",
         lambda f: f[f["Setup_Evidence"] >= 2],
     ),
     "All": (ui.STACKED_COLUMNS, "Every stock, with the setup measurements.", lambda f: f),
 }
+
+
+#: What stocks on each list did over the next 63 sessions, Nifty 500 members 2010-2026 (docs/research/SETUP_TEST_RESULTS_2026-12-27.md).
+EXPECT = {
+    "Trend template": ("Usually up", "57 of 100 rose over the next three months, by about 6% on average. When these turn they fall fast: one in ten lost 18% or more."),
+    "RS leading price": ("Usually up, but not proven", "59 of 100 rose over the next three months, by about 6% on average. From 1999 to 2009 they did no better than the average stock."),
+    "Contracting base": ("Slightly more often up", "55 of 100 rose over the next three months, by about 5% on average, the same as other Stage 2 stocks. The tight range does not say which way it breaks."),
+    "Stage 1 ready": ("Mostly sideways", "50 of 100 rose over the next three months, by about 2% on average, less than the average stock. Watch these, do not buy early."),
+    "Next in line": ("Usually up", "56 of 100 rose over the next three months, by about 5% on average. It was ahead of the average stock in every period we tested."),
+    "Stacked (2+)": ("Usually up", "56 of 100 rose over the next three months, by about 5% on average, no more than the Trend template alone."),
+}
+AVERAGE_STOCK = "For comparison, 53 of 100 stocks rose over any three months, by about 3% on average. Past figures, before costs."
 
 
 def page_setups() -> None:
@@ -946,6 +957,9 @@ def page_setups() -> None:
         ))
         return
     note(f'<b>{len(view):,} {"stock" if len(view) == 1 else "stocks"}</b>, sorted by {ui.esc(sort_label.lower().replace("rs (", "RS ("))}. {description}')
+    if label in EXPECT:
+        direction, detail = EXPECT[label]
+        note(f"<b>What to expect: {direction.lower()}.</b> {detail} {AVERAGE_STOCK}")
     active = {"RS_Score": "rs", "Pct_To_Pivot": "pivot", "Contraction_Ratio": "contraction", "Volume_DryUp": "dryup", "RS_Place": "place"}.get(column)
     stock_table(view.head(PAGE_SIZE), columns, active, label)
     if len(view) > PAGE_SIZE:
@@ -999,9 +1013,13 @@ def page_live_test() -> None:
 
 
 # --- Track record -----------------------------------------------------------
-ALL, N500 = "All stocks equally", "Nifty 500"
+ALL, N500, TRI = "All stocks equally", "Nifty 500", "Nifty 500 TRI"
+OTHER = {ALL: "all stocks held equally", N500: "the Nifty 500 without dividends", TRI: "the Nifty 500 TRI"}
 LIVE, PAST = "Live record", "Past test"
 SINCE = "28 Dec 2026"
+
+
+TRI_FILE = pathlib.Path(__file__).resolve().parent / "data" / "nifty500_tri.csv"
 
 
 def records() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame | None]:
@@ -1010,7 +1028,10 @@ def records() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame | None]:
     data, lists = climb.load(), live_test.load()[1]
     mine = pd.DataFrame() if data["track"] is None else data["track"].rename(columns=names)
     lists = pd.DataFrame() if lists is None else record.with_start(lists.rename(columns=names)[[*live_test.RULES, ALL, N500]])
-    return mine, lists, None if data["past"] is None else data["past"].rename(columns=names)
+    past = pd.DataFrame() if data["past"] is None else data["past"].rename(columns=names)
+    tri = pd.read_csv(TRI_FILE, index_col="date", parse_dates=True)["tri"] if TRI_FILE.exists() else pd.Series(dtype=float)
+    mine, lists, past = (t if t.empty else t.assign(**{TRI: record.against_index(t, N500, tri)}) for t in (mine, lists, past))
+    return mine, lists, None if past.empty else past
 
 
 def points_ahead(value: float) -> str:
@@ -1043,7 +1064,9 @@ def standings(mine: pd.DataFrame, lists: pd.DataFrame) -> None:
         found = [line(frame, k, BOOKS[k] if k.startswith("Surge") else f"{k} · {BOOKS[k]}", ALL, ui.query_href(view="Track record", list=k)) for k in keys]
         rows += found + [line(frame, ALL, group, None)]
     if len(mine) > 1:
-        rows.append(line(mine, N500, "Nifty 500, without dividends", None))
+        known = mine.dropna(subset=[TRI])
+        with_dividends = len(known) == len(mine)          # one day short of the portfolios would compare different days
+        rows.append(line(mine, TRI, "Nifty 500 TRI, with dividends", None) if with_dividends else line(mine, N500, "Nifty 500, without dividends", None))
     write(ui.table([("Portfolio", False), ("1 day", True), ("1 week", True), ("This month", True), ("3 months", True), (f"Since {SINCE}", True), ("Lead", True), ("Largest fall", True)],
                    rows, "All paper portfolios", hide=(2, 3, 4, 7), help=("", "", "", "", "", "", "Points ahead of all the stocks it could have picked, held equally")))
 
@@ -1064,7 +1087,7 @@ def page_track_record() -> None:
     state.setdefault("record_book", "Surge")
     left, right = st.columns([5, 2], vertical_alignment="bottom")
     book = left.segmented_control("Portfolio", list(BOOKS), key="record_book") or "Surge"
-    against = right.selectbox("Compare with", [ALL, N500], key="record_against")
+    against = right.selectbox("Compare with", [TRI, ALL, N500], key="record_against", help="TRI is the index with dividends put back in.")
     live = mine if book.startswith("Surge") else lists
     kind = LIVE
     if book in ("Surge", "Surge weekly") and past is not None:
@@ -1074,17 +1097,24 @@ def page_track_record() -> None:
     if len(track) < 2:
         write(ui.missing_notice(f"{BOOKS[book]}: nothing recorded yet", f"The first values appear the morning after {SINCE}."))
         return
-    _record_detail(track[[book, ALL, N500]], book, against, kind, past)
+    track = track[[book, ALL, N500, TRI]]
+    if against == TRI:
+        track = track.dropna(subset=[TRI])
+        if len(track) < 2:
+            write(ui.missing_notice("The Nifty 500 TRI is not published yet for these days", "Choose another comparison, or look again tomorrow."))
+            return
+    _record_detail(track, book, against, kind, past)
 
 
 def _record_detail(track: pd.DataFrame, book: str, against: str, kind: str, past: pd.DataFrame | None) -> None:
     got, last, total = record.summary(track), track.index[-1], track.iloc[-1] - 100
     lead, days = total[book] - total[against], len(track) - 1
     since = SINCE if kind == LIVE else fmt_date(track.index[0])
-    name, other = BOOKS[book], "all stocks held equally" if against == ALL else "the Nifty 500"
+    name, other = BOOKS[book], OTHER[against]
     section(f"{name}: {total[book]:+.1f}% since {since}")
     note(f"{abs(lead):.1f} points {'ahead of' if lead >= 0 else 'behind'} {other}, after costs, before tax. Up to {fmt_date(last)}, {days:,} session{'s' if days != 1 else ''}."
-         + (" <b>This is a test on old prices, not a record.</b> The rule was chosen after seeing this history, so expect less from it." if kind == PAST else ""))
+         + (" <b>This is a test on old prices, not a record.</b> The rule was chosen after seeing this history, so expect less from it." if kind == PAST else "")
+         + (" The TRI counts dividends and the portfolio's figures leave out ordinary ones, so this comparison is a little hard on the portfolio." if against == TRI else ""))
     fall, their_fall = record.worst_fall(track[book]), record.worst_fall(track[against])
     months = record.by_period(track, "Monthly")
     yearly = got.get("A year, since the start")
@@ -1141,7 +1171,7 @@ def _record_detail(track: pd.DataFrame, book: str, against: str, kind: str, past
         _record_stocks(book)
     section("How it is recorded")
     note("The morning after each trading day, that day's values are added to files in this site's repository. A recorded day is never changed, and the file history shows "
-         "when each one was added. Prices are NSE closes adjusted for splits, or Screener's for a few small stocks. Ordinary dividends are left out everywhere. S1 to S6 pay for buying and selling on the first day. "
+         "when each one was added. Prices are NSE closes adjusted for splits, or Screener's for a few small stocks. Ordinary dividends are left out everywhere except in the Nifty 500 TRI, which NSE publishes with them. S1 to S6 pay for buying and selling on the first day. "
          "Every return above is worked out from those values.")
 
 

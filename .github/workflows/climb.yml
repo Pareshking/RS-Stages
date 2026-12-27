@@ -29,12 +29,16 @@ jobs:
             sleep 60
           done
           exit 1
+      - name: Add the Nifty 500 with dividends
+        id: tri
+        continue-on-error: true         # the portfolios are published even when the index site does not answer
+        run: python scripts/tri_update.py
       - name: Publish
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add clean_climb
+          git add clean_climb data/nifty500_tri.csv
           if git diff --cached --quiet; then
             echo "Nothing new."
             exit 0
@@ -45,3 +49,6 @@ jobs:
             git pull --rebase origin main
           done
           exit 1
+      - name: Report a missing index value
+        if: steps.tri.outcome == 'failure'
+        run: exit 1

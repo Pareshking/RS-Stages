@@ -755,3 +755,9 @@ used for that comparison, not its Screener closes, which lack about 25 older ses
 the two against each other nightly. Yahoo had left old prices unadjusted for INDIAGLYCO, VEDL, TRENT, SMLMAH and PTC; on the first four Paresh's two
 files agree within 3%. Yahoo's code is removed. Ordinary dividends are no longer added back, so high-dividend stocks and trusts
 rank a little lower than before. On the 24 Dec 2026 close, 24 of 748 action labels and 21 stages changed.
+
+### D-2.6.1 — Nifty 500 TRI, and what to expect from each setup
+
+The owner asked for the Nifty 500 TRI as the comparison on the Track record page. `scripts/tri_update.py` takes it daily from NSE's index site into `data/nifty500_tri.csv`; it matched the
+index factsheet of 30 Nov 2026 on all four periods. Portfolio figures leave out ordinary dividends, and the page says so. Each Setups list now says what its stocks did over the
+next three months (docs/research/SETUP_TEST_RESULTS_2026-12-27.md). RS leading price failed its test on 1999-2009 and stays a watch list.
