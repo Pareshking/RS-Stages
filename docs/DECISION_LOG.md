@@ -732,3 +732,5 @@ said of stocks below it, 748 stocks said to have a stage when 741 do, one-compan
 and Setups described as stocks that had not moved. `tests/test_site_wording.py` guards them.
 
 Clean Climb is renamed Surge at the owner's request. The module `climb.py` and folder `clean_climb/` keep their names; old addresses redirect.
+
+The site itself is also named Surge, with "By Paresh Patel" beneath it. The repository, package and published file names stay RS-Stages.

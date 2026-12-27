@@ -39,7 +39,7 @@ from rs_stages.ui.theme import (
     to_float,
 )
 
-st.set_page_config(page_title="RS Stages · NSE stock strength", page_icon="📈", layout="wide", initial_sidebar_state="collapsed")
+st.set_page_config(page_title="Surge · NSE stock strength", page_icon="📈", layout="wide", initial_sidebar_state="collapsed")
 st.markdown(theme.stylesheet(), unsafe_allow_html=True)
 
 VIEWS = ["Dashboard", "Setups", "Screener", "Industries", "Market", "Movers", "Stock", "Surge", "Surge portfolio", "Live test", "Methodology"]
@@ -171,9 +171,9 @@ state["nav_section"] = SECTION
 with st.container(key="top", horizontal=True):
     write(
         '<a class="ws-brand" target="_self" href="?view=Dashboard">'
-        '<svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="6" fill="#14181f"/>'
+        '<svg width="34" height="34" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="6" fill="#14181f"/>'
         '<path d="M5 19h4v-4h4v-4h4V7h4" fill="none" stroke="#fff" stroke-width="2.4"/></svg>'
-        '<span class="ws-wordmark">RS Stages</span></a>'
+        '<span class="ws-wordmark">Surge<small>By Paresh Patel</small></span></a>'
     )
     st.segmented_control("Sections", list(SECTIONS), key="nav_section", on_change=_open_section, label_visibility="collapsed")
     with st.container(key="find"):

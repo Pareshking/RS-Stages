@@ -201,7 +201,8 @@ a:focus-visible,summary:focus-visible,button:focus-visible,[tabindex]:focus-visi
 .st-key-top [data-testid="stMarkdown"]{display:flex;align-items:center}
 .ws-brand{line-height:1.4;display:inline-flex;align-items:center;gap:10px;color:var(--ink)}
 .ws-brand svg{display:block}
-.ws-wordmark{font-weight:700;font-size:1.0625rem;letter-spacing:-.02em;white-space:nowrap}
+.ws-wordmark{font-weight:700;font-size:1.1875rem;line-height:1.1;letter-spacing:-.02em;white-space:nowrap}
+.ws-wordmark small{display:block;margin-top:2px;font-size:.75rem;font-weight:500;letter-spacing:0;color:var(--sub)}
 .st-key-top>.st-key-nav_section{flex:1 1 auto !important;min-width:0}
 .st-key-top .st-key-nav_section [role="radiogroup"]{gap:28px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
 .st-key-top .st-key-nav_section button{position:relative;border:0 !important;background:none !important;padding:20px 0 18px !important;min-height:44px;border-radius:0 !important;color:var(--sub) !important;flex:none}

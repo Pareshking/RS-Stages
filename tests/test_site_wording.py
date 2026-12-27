@@ -57,3 +57,8 @@ def test_only_the_brand_loses_its_line_height():
     """A wider rule once collapsed the main menu's words to nothing."""
     collapsed = [line.split("{")[0] for line in CSS.splitlines() if re.search(r"line-height:0[};]", line)]
     assert collapsed == [".st-key-top p:has(>.ws-brand)"]
+
+
+def test_the_site_is_called_surge_everywhere():
+    text = _text(_open())
+    assert "Surge<small>By Paresh Patel</small>" in text and "RS Stages" not in text
