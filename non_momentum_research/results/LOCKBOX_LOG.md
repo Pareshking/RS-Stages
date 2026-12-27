@@ -1,2 +1,7 @@
 - 2026-12-27 01:11 UTC: opened for: final test of F2
 - 2026-12-27 01:11 UTC: opened for: post-mortem after the verdict; selects nothing
+- 2026-12-27 01:21 UTC: opened for: choosing strategies for the live test; no historical claim is made from it
+- 2026-12-27 01:25 UTC: opened for: today's picks for the live test
+- 2026-12-27 01:31 UTC: opened for: five-year-window check of published strategies; no proof is claimed from it
+- 2026-12-27 01:33 UTC: opened for: re-check of two five-year-window results (costs, tradable names only)
+- 2026-12-27 01:33 UTC: opened for: five-year-window check of published strategies; no proof is claimed from it

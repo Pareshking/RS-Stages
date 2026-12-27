@@ -21,7 +21,7 @@ import streamlit as st
 from rs_stages.market import breadth_snapshot, industry_leadership
 from rs_stages.movers import rs_movers, transitions
 from rs_stages.quant import ma_10w_series, ma_30w_series
-from rs_stages import signal_card
+from rs_stages import live_test, signal_card
 from rs_stages.screener import TREND_HEALTH_CONDITIONS, TREND_TEMPLATE_CONDITIONS, next_in_line
 from rs_stages.ui import charts
 from rs_stages.ui import components as ui
@@ -54,7 +54,7 @@ st.set_page_config(
 )
 st.markdown(theme.stylesheet(), unsafe_allow_html=True)
 
-VIEWS = ["Dashboard", "Setups", "Screener", "Industries", "Market", "Movers", "Stock", "Methodology"]
+VIEWS = ["Dashboard", "Setups", "Screener", "Industries", "Market", "Movers", "Stock", "Live test", "Methodology"]
 STAGE_ORDER = ["Stage 2", "Stage 3", "Stage 4", "Stage 1"]
 ACTION_ORDER = ["BUY★", "BUY", "HOLD", "WAIT", "WATCH★", "WATCH", "REDUCE", "SELL", "AVOID"]
 PAGE_SIZE = 50
@@ -1797,6 +1797,62 @@ def page_setups() -> None:
     )
 
 
+# --- Live test --------------------------------------------------------------
+def page_live_test() -> None:
+    heading(
+        "Live test",
+        "Five stock-picking rules that looked luckiest on past data, plus one from a published paper, now followed "
+        "on paper to see whether they were more than luck. Not a recommendation, and separate from every other page.",
+    )
+    picks, track, grown = live_test.load()
+    colours = {"S1": "#2D6CDF", "S2": "#1E8E5A", "S3": "#B5781A", "S4": "#8A4FBE", "S5": "#C2453D", "S6": "#17A2B8"}
+    if track is None or track.empty:
+        write(ui.missing_notice(
+            "Starts at the close on 28 Dec 2026",
+            "The lists below are fixed. Results appear after that day\u2019s update, in the evening.",
+        ))
+    else:
+        now = track.iloc[-1]
+        cards = [ui.stat_card(f"{key} \u00b7 {name}", f"{now[key] - 100:+.1f}%",
+                              note=f"beats {now[key + '_rank']:.0f} of 100 random lists", color=colours[key])
+                 for key, (name, _) in live_test.RULES.items()]
+        for row in (cards[:3], cards[3:]):
+            write(ui.stat_row(row))
+            st.write("")
+        write(
+            f'<div class="ws-note">As of {fmt_date(track.index[-1])}, day {len(track) - 1}. All 1,042 '
+            f'eligible stocks held equally: <b>{now["universe"] - 100:+.1f}%</b>. Nifty 500, without dividends: '
+            f'<b>{now["nifty500"] - 100:+.1f}%</b>. Middle 90 of 100 random 20-stock lists: '
+            f'{now["random_5"] - 100:+.1f}% to {now["random_95"] - 100:+.1f}%. Lists and random lists are after '
+            'costs of buying and selling, so they start slightly below zero.</div>'
+        )
+        if len(track) > 1:
+            points = lambda c: [{"time": f"{d:%Y-%m-%d}", "value": round(float(v), 2)} for d, v in track[c].items()]
+            st.iframe(charts.line_chart(
+                [{"data": points(k), "color": c, "last_value": True, "scale": "right"} for k, c in colours.items()]
+                + [{"data": points("universe"), "color": "#1a1d21", "dashed": True, "last_value": True, "scale": "right"}],
+                element_id="livetest", height=300,
+                unavailable="The chart could not be drawn in this environment."), height=316)
+            write('<div class="ws-note">Value of 100 put in. Dashed black: all eligible stocks held equally.</div>')
+    st.write("")
+    for key, (name, rule) in live_test.RULES.items():
+        rows = picks[picks["strategy"] == key]["symbol"]
+        items = [(s, "" if grown is None else f"{(float(grown.get(s, 1.0)) - 1) * 100:+.1f}%") for s in rows]
+        pills = ui.pill_row(items)
+        if len(items) > 40:
+            pills = f'<details><summary class="ws-note">Show all {len(items)} stocks</summary>{pills}</details>'
+        write(ui.card(
+            f'<div style="font-weight:700">{ui.dot(colours[key])} {key} \u00b7 {ui.esc(name)}</div>'
+            f'<div class="ws-note" style="margin:4px 0 10px">{ui.esc(rule)}</div>{pills}'))
+        st.write("")
+    write(
+        '<div class="ws-note">S1 to S5 are the best of 3,886 rules tried, so some of their past record is '
+        "certainly luck. Each of those lists is 20 stocks, S6 is 155, all bought equally at the 28 Dec 2026 close and held unchanged to 31 Dec 2027. "
+        "The lists share several stocks, so they will move together. Beating 95 of 100 random lists at the end would be "
+        "encouraging, not proof: with six rules, one can get there by luck about one time in four.</div>"
+    )
+
+
 PAGES = {
     "Dashboard": page_dashboard,
     "Setups": page_setups,
@@ -1805,6 +1861,7 @@ PAGES = {
     "Market": page_market,
     "Movers": page_movers,
     "Stock": page_stock,
+    "Live test": page_live_test,
     "Methodology": page_methodology,
 }
 PAGES.get(VIEW, page_dashboard)()
