@@ -1,4 +1,6 @@
 """Track record: hand-checkable returns, falls and calendars, and a diary that adds up to the recorded values."""
+import re
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -110,7 +112,91 @@ def test_before_the_start_the_page_offers_the_past_test_and_says_so():
         assert "This is a test on old prices, not a record" in page
 
 
-def test_the_page_once_the_record_has_begun(monkeypatch):
+def words(at):
+    return " ".join(m.value for m in at.markdown)
+
+
+def standing_rows(at):
+    """The table of all portfolios: its headings, and its rows without tags."""
+    table = next(m.value for m in at.markdown if 'aria-label="All paper portfolios"' in m.value)
+    plain = lambda cells: [re.sub("<[^>]+>", "", x).strip() for x in cells]  # noqa: E731
+    head, body = table.split("<tbody>")
+    return plain(re.findall(r"<th.*?</th>", head)), [plain(re.findall(r"<t[hd].*?</t[hd]>", row)) for row in body.split("</tr>") if "<tr" in row]
+
+
+def open_record(book, **more):
+    at = AppTest.from_file(ENTRYPOINT, default_timeout=30)
+    for k, v in ({"view": "Track record", "list": book} | more).items():
+        at.query_params[k] = v
+    at.run()
+    assert not at.exception
+    return at
+
+
+@pytest.fixture
+def not_started(monkeypatch):
+    data, picks = c.load(), lt.load()[0]
+    monkeypatch.setattr(c, "load", lambda: data | {"track": data["track"].iloc[:1], "diary": None})
+    monkeypatch.setattr(lt, "load", lambda: (picks, None, None))
+
+
+def test_every_past_test_starts_on_the_same_day():
+    surge, lists = c.load()["past"], lt.load_past()
+    assert surge.index.equals(lists.index) and set(lt.RULES) <= set(lists)
+    assert (surge.iloc[0] == 100).all() and (lists.iloc[0] == 100).all()
+    assert lists["nifty500"].equals(surge["nifty500"]) and lists.notna().all().all()
+
+
+@pytest.mark.parametrize("book", ["Surge", "Surge weekly", "Half cash", *lt.RULES])
+def test_the_past_test_of_every_portfolio(book, not_started):
+    at = open_record(book)
+    page = words(at)
+    assert at.button_group(key="record_kind").value == "past" and at.button_group(key="record_book").value == book
+    for part in ("Growth of ₹100", "By period", "Calendar", "Skill or luck?", "How the test was made", "This is a test on old prices, not a record", "29 Oct 2021"):
+        assert part in page, part
+    for live_only in ("Against chance", "On course?", "Which stocks made it", "How it is recorded"):
+        assert live_only not in page, live_only
+    assert ("published paper, but we chose it after" in page) == (book == "S6")
+    assert ("one of the best of 3,886 tried" in page) == (book in ("S1", "S2", "S3", "S4", "S5"))
+    assert ("0.22% to 0.87% of each trade" in page) == (book in lt.RULES)
+    assert ("The main portfolio." in page) == (book == "Surge")
+    for other in ("All stocks equally", "Nifty 500"):
+        at.session_state["record_against"] = other
+        assert not at.run().exception
+
+
+def test_the_past_table_has_every_portfolio_and_says_why_it_flatters(not_started):
+    at = open_record("Surge")
+    head, rows = standing_rows(at)
+    assert head == ["Portfolio", "Since 29 Oct 2021", "A year", "Lead a year", "Largest fall"]
+    names = [r[0] for r in rows]
+    assert names[0] == "Surge portfolio Main" and names[1].startswith("Experiments") and sum("Main" in n for n in names) == 1
+    assert [n.split(" ·")[0] for n in names[4:10]] == list(lt.RULES) and names[2:4] == ["Surge, changed every week", "Surge, half in cash in weak markets"] and names[-1] == "Nifty 500 TRI, with dividends"
+    got = {n.split(" ·")[0]: r for n, r in zip(names, rows)}
+    past = lt.load_past()
+    a_year = r.summary(past)["A year, since the start"]
+    assert got["S1"][1:4] == [f"{past['S1'].iloc[-1] - 100:+.1f}%", f"{a_year['S1']:+.1f}%", f"{a_year['S1'] - a_year['universe']:+.1f}"]
+    page = words(at)
+    for caveat in ("Old prices, not a record.", "best of 3,886 rules", "S6 comes from a published paper", "only once a year", "0.22% to 0.87%", "The live record starts"):
+        assert caveat in page, caveat
+    assert "list=S1&amp;record=past" in page and "dummy" not in page.lower()
+
+
+def test_choosing_live_before_it_starts_shows_no_numbers(not_started):
+    for book in ("Surge", "S1"):
+        at = open_record(book, record="live")
+        page = words(at)
+        assert "nothing recorded yet" in page and "Growth of ₹100" not in page and "All paper portfolios" not in page
+        at.button_group(key="record_kind").set_value("past").run()
+        assert not at.exception and "Growth of ₹100" in words(at)
+
+
+def test_the_main_tag_is_on_the_surge_page_too():
+    assert ">Main</span></h1>" in words(_open("Surge portfolio")) and ">Main</span></h1>" not in words(_open("Live test"))
+
+
+@pytest.fixture
+def started(monkeypatch):
     diary = []
     held, trades, track = c.advance(*c.begin(), market(), pd.Series(100.0, DAYS), NAMES, diary)
     data = c.load() | {"holdings": held, "trades": trades, "track": track, "diary": pd.DataFrame(diary)}
@@ -120,7 +206,10 @@ def test_the_page_once_the_record_has_begun(monkeypatch):
     lists = lt.track(g, universe, picks, pd.Series(100.0, days))
     monkeypatch.setattr(c, "load", lambda: data)
     monkeypatch.setattr(lt, "load", lambda: (picks, lists, g.iloc[-1]))
-    for book in ("Surge", "Surge weekly", "S1", "S6"):
+
+
+def test_the_page_once_the_record_has_begun(started):
+    for book in ("Surge", "Surge weekly", "Half cash", "S1", "S6"):
         at = AppTest.from_file(ENTRYPOINT, default_timeout=30)
         at.query_params["view"], at.query_params["list"] = "Track record", book
         at.run()
@@ -128,6 +217,13 @@ def test_the_page_once_the_record_has_begun(monkeypatch):
         page = " ".join(m.value for m in at.markdown)
         assert "Which stocks made it" in page and "This is a test on old prices" not in page
         assert at.button_group(key="record_book").value == book
+        assert at.button_group(key="record_kind").value == "live" and "How it is recorded" in page and "On course?" in page
+        assert ("Against chance" in page) == (book in lt.RULES)
+        head, rows = standing_rows(at)
+        assert head == ["Portfolio", "1 day", "1 week", "This month", "3 months", "Since 28 Dec 2026", "Lead", "Largest fall"]
+        assert rows[0][0] == "Surge portfolio Main" and len([x for x in rows if len(x) > 1]) == 12
+        past = open_record(book, record="past")
+        assert "This is a test on old prices" in words(past) and "Against chance" not in words(past) and "The live record starts" not in words(past)
     for frequency in r.FREQUENCIES:
         at.button_group(key="record_frequency").set_value(frequency).run()
         assert not at.exception
@@ -143,6 +239,7 @@ def test_the_evening_job_saves_every_file_and_only_adds(tmp_path, monkeypatch):
     monkeypatch.setattr(job, "UNIVERSE", tmp_path / "members.csv")
     prices = market().drop(pd.Timestamp("2026-12-25")).assign(NIFTY_500=100.0)
     monkeypatch.setattr(job, "closes", lambda names, start, last: prices.loc[start:last].copy())
+    monkeypatch.setattr(job, "index_close", lambda: prices["NIFTY_500"])
     monkeypatch.setattr(c, "load", lambda root=tmp_path, load=c.load: load(root))
     saved = ""
     for evening in ("2026-12-29", "2026-12-30", "2026-12-30", "2027-01-05"):

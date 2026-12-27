@@ -13,6 +13,7 @@ on paper. Nothing here is a recommendation.
 - Compared with every eligible stock held equally (`universe.csv`, 1,042 stocks) and 1,000 random portfolios of the same size from
   that list, with the same costs. A rule's *rank* is the share of random portfolios it beats.
 - `track.csv` holds each list's value and rank by day, `daily.csv` each listed stock's by day, `stocks.csv` only the latest for all 1,042.
+- `past.csv`: the same six rules on old prices from 29 Oct 2021, picked again once a year, made once by `scripts/lists_past.py`. A test, not a record, and it flatters S1 to S5 a great deal.
 - `track.csv` and `daily.csv` only grow: a day once written is never rewritten. The lists must not be edited.
 
 **How to judge it on 31 Dec 2027, fixed now.** Beating 95 of 100 random portfolios counts as encouraging. With six rules,

@@ -81,6 +81,12 @@ def append(old: pd.DataFrame | None, new: pd.DataFrame) -> pd.DataFrame:
     return pd.concat([old, new[new.index > old.index[-1]]])
 
 
+def load_past(root: Path = ROOT) -> pd.DataFrame | None:
+    """The same rules on old prices, picked again once a year (scripts/lists_past.py). A test, never joined to the live record."""
+    path = root / "past.csv"
+    return pd.read_csv(path, index_col=0, parse_dates=True) if path.exists() else None
+
+
 def load(root: Path = ROOT) -> tuple[pd.DataFrame, pd.DataFrame | None, pd.Series | None]:
     picks = pd.read_csv(root / "picks.csv")
     p, s = root / "track.csv", root / "stocks.csv"

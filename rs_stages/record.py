@@ -23,6 +23,18 @@ def with_start(track: pd.DataFrame) -> pd.DataFrame:
     return pd.concat([pd.DataFrame(100.0, [track.index[0] - pd.offsets.BDay()], track.columns), track])
 
 
+def against_index(track: pd.DataFrame, price: str, index: pd.Series) -> pd.Series:
+    """`index` as a line of `track`: 100 until the day the stocks were bought, which is the last of the opening days on which the `price` index stands at 100.
+
+    Days the index has no value for yet are left empty."""
+    moved = track.index[(track[price] != 100).to_numpy()]
+    waiting = track.index if moved.empty else track.index[track.index < moved[0]]
+    bought = index.get(waiting[-1])
+    line = pd.Series(np.nan, track.index) if bought is None else 100 * index.reindex(track.index) / bought
+    line[waiting] = 100.0
+    return line
+
+
 def by_period(track: pd.DataFrame, frequency: str) -> pd.DataFrame:
     """Returns in % for each day, week, month, quarter or year, labelled by its last recorded session.
 

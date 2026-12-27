@@ -281,6 +281,11 @@ STATE_TONES = {
 }
 
 
+def tag(text: str) -> str:
+    """A small dark label beside a name, for the one that matters most."""
+    return f'<span class="ws-state ws-tag">{esc(text)}</span>'
+
+
 def state_pill(value: Any, tone: str = "good", yes: str = "Yes", no: str = "No") -> str:
     """Render a boolean condition as a pill coloured by what it means.
 
@@ -446,12 +451,13 @@ def _cell(key: str, row: pd.Series, trend: Sequence[float] | None, day: Any) -> 
     return missing
 
 
-def table(columns: Sequence[tuple[str, bool]], rows: Iterable[Sequence[str]], label: str,
+def table(columns: Sequence[tuple[str, bool]], rows: Iterable[Sequence[str] | str], label: str,
           hide: Sequence[int] = (), help: Sequence[str] = (), active: int | None = None) -> str:
     """The one table on the site. Columns are (title, right-aligned); cells are ready HTML.
 
     The first cell of a row is its header and stays put when the table scrolls
-    sideways. ``hide`` lists the columns left out on a phone.
+    sideways. ``hide`` lists the columns left out on a phone. A row that is only a
+    string is a small heading over the rows after it.
     """
     def attrs(i: int, extra: str = "") -> str:
         names = " ".join(filter(None, ["right" if columns[i][1] else "", "col-hide-sm" if i in hide else "", extra]))
@@ -463,7 +469,7 @@ def table(columns: Sequence[tuple[str, bool]], rows: Iterable[Sequence[str]], la
         for i, (title, _) in enumerate(columns)
     )
     body = "".join(
-        "<tr>" + "".join(
+        f'<tr class="ws-group"><th scope="rowgroup" colspan="{len(columns)}">{esc(row)}</th></tr>' if isinstance(row, str) else "<tr>" + "".join(
             f'<th scope="row"{attrs(i)}>{cell}</th>' if i == 0 else f"<td{attrs(i)}>{cell}</td>" for i, cell in enumerate(row)
         ) + "</tr>"
         for row in rows

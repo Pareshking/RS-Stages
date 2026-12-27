@@ -43,6 +43,7 @@ The official Nifty Total Market index is reviewed semi-annually according to NSE
   The run stops when more than 2% of stocks differ on the newest day.
 - `nse_long_close.parquet`, and `screener_prices.parquet` for stocks it lacks: closes for the paper portfolios.
 - `data/benchmarks.csv`: the Nifty 500, without dividends.
+- `data/nifty500_tri.csv` in this repository: the Nifty 500 with dividends, from niftyindices.com, for the Track record page only.
 
 Prices are adjusted for splits, bonuses, demergers, rights issues and dividends of 10% or more; volume by the inverse. A job stops when
 more than one weekday of prices is missing. Nothing is forward-filled or interpolated.

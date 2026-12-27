@@ -21,16 +21,19 @@ PACK = RELEASE + "nse_raw_pack.parquet"           # NSE's daily files as printed
 REPORT = RELEASE + "nse_long_report.json"         # says which old symbols were joined to today's
 BHAVCOPY = "https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_{:%Y%m%d}_F_0000.csv.zip"
 INDEX = "https://raw.githubusercontent.com/pareshking/paresh/main/data/benchmarks.csv"
+TRI = "https://www.niftyindices.com/BackPage/getTotalReturnIndexString"          # what the index site's own Historical Data page asks
 SERIES = {"EQ": 0, "BE": 1, "RR": 1, "IV": 1, "BZ": 2, "T0": 3, "SM": 4, "ST": 4, "SZ": 5}        # the first one traded that day is used
 MAX_DAYS = 15       # days asked of NSE in one run; more means Paresh's Saturday file has stopped
 MAX_UNLIKE = 0.02   # share of stocks whose NSE close may differ from Paresh's on the newest day
+READY_HOUR = 10     # by this hour in India the morning's update has normally finished
 MAX_MISSING = 1     # weekdays without prices; one may be a market holiday, more fails the job so that GitHub reports it
 
 
-def fetch(url: str) -> io.BytesIO:
+def fetch(url: str | urllib.request.Request) -> io.BytesIO:
+    request = url if isinstance(url, urllib.request.Request) else urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=120) as reply:
+            with urllib.request.urlopen(request, timeout=120) as reply:
                 return io.BytesIO(reply.read())
         except OSError:
             if attempt == 2:
@@ -43,10 +46,41 @@ def index_close() -> pd.Series:
     return pd.read_csv(fetch(INDEX), index_col="date", parse_dates=True)["nifty500"].dropna()
 
 
+def total_return_index(start: pd.Timestamp, end: pd.Timestamp) -> pd.Series:
+    """The Nifty 500 TRI, NSE's index with dividends put back in. The site answers at most about a year at a time."""
+    asked = "{'name':'NIFTY 500','startDate':'%s','endDate':'%s','indexName':'NIFTY 500'}" % (f"{start:%d-%b-%Y}", f"{end:%d-%b-%Y}")
+    request = urllib.request.Request(TRI, json.dumps({"cinfo": asked}).encode(), {
+        "Content-Type": "application/json; charset=UTF-8", "User-Agent": "Mozilla/5.0", "X-Requested-With": "XMLHttpRequest"})
+    got = json.load(fetch(request))
+    got = got["d"] if isinstance(got, dict) else got
+    rows = pd.DataFrame(json.loads(got) if isinstance(got, str) else got)
+    if rows.empty:
+        return pd.Series(dtype=float, name="tri")
+    if set(rows["Index Name"].str.upper()) != {"NIFTY 500"}:
+        raise SystemExit(f"Asked for the Nifty 500 TRI and got {rows['Index Name'].unique()}.")
+    value = rows["TotalReturnsIndex"].astype(str).str.replace(",", "").astype(float)
+    return pd.Series(value.to_numpy(), pd.DatetimeIndex(pd.to_datetime(rows["Date"], format="%d %b %Y"), name="date"), name="tri").sort_index()
+
+
+def weekdays_after(newest: pd.Timestamp, last: pd.Timestamp) -> int:
+    """Weekdays after `newest`, up to and including `last`."""
+    day = pd.Timedelta(days=1)
+    return int(np.busday_count((newest + day).date(), (last + day).date()))
+
+
+def is_old(newest: pd.Timestamp, now: pd.Timestamp | None = None) -> bool:
+    """Whether the site should warn that its prices are old: more than one weekday's close is missing.
+
+    One missing weekday may be a market holiday. Yesterday's close counts from READY_HOUR in India, when the morning's update is done.
+    """
+    now = pd.Timestamp.now(tz="Asia/Kolkata") if now is None else now
+    due = now.tz_localize(None).normalize() - pd.Timedelta(days=1 if now.hour >= READY_HOUR else 2)
+    return weekdays_after(pd.Timestamp(newest), due) > MAX_MISSING
+
+
 def check_fresh(newest: pd.Timestamp | None, last: pd.Timestamp) -> None:
     """Stop when the file ends too long before `last`, the newest session that should be in it."""
-    day = pd.Timedelta(days=1)
-    if newest is None or np.busday_count((newest + day).date(), (last + day).date()) > MAX_MISSING:
+    if newest is None or weekdays_after(newest, last) > MAX_MISSING:
         raise SystemExit(f"Paresh's price file has nothing after {None if newest is None else newest.date()}.")
 
 

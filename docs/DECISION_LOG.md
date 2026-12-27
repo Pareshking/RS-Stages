@@ -755,3 +755,26 @@ used for that comparison, not its Screener closes, which lack about 25 older ses
 the two against each other nightly. Yahoo had left old prices unadjusted for INDIAGLYCO, VEDL, TRENT, SMLMAH and PTC; on the first four Paresh's two
 files agree within 3%. Yahoo's code is removed. Ordinary dividends are no longer added back, so high-dividend stocks and trusts
 rank a little lower than before. On the 24 Dec 2026 close, 24 of 748 action labels and 21 stages changed.
+
+### D-2.6.1 — Nifty 500 TRI, and what to expect from each setup
+
+The owner asked for the Nifty 500 TRI as the comparison on the Track record page. `scripts/tri_update.py` takes it daily from NSE's index site into `data/nifty500_tri.csv`; it matched the
+index factsheet of 30 Nov 2026 on all four periods. Portfolio figures leave out ordinary dividends, and the page says so. Each Setups list now says what its stocks did over the
+next three months (docs/research/SETUP_TEST_RESULTS_2026-12-27.md). RS leading price failed its test on 1999-2009 and stays a watch list.
+
+### D-2.6.2 — Smaller falls and no large companies: tested, Surge unchanged
+
+The owner asked how Surge could fall less, and whether leaving out the Nifty 100 helps every strategy. A quarter in gold was the only one of about 20 remedies to pass its pass mark, and leaving out the
+Nifty 100 added about 2.6 points a year on the Nifty 500 since 2010 but only about 1 on the Total Market (docs/research/SURGE_FALLS_TEST_RESULTS_2026-12-27.md, NO_LARGE_CAPS_TEST_2026-12-27.md).
+Surge's own rule stays as it is, because its live record starts on 28 Dec 2026. Either change would be a separate experiment beside it.
+
+### D-2.6.3 — Two experiments beside Surge
+
+The owner chose two to follow live from 28 Dec 2026: Surge without the Nifty 100, and Surge with half its money in cash while the Nifty 500 is below its 200-day average. Gold was left out. Past test from
+29 Oct 2021, cash earning nothing: 30.3% a year with a 33% largest fall, and 25.0% with 24%, against Surge's 30.6% and 31%. So on this history the first did not help; its case rests on the Nifty 500 since 2010.
+Before the start the daily job was also given 1,500 days of prices instead of 560: with 560 the 200-day average was not settled, and in a two-year replay one borderline stock was sold a month apart,
+which moved the result by 2.8%. With the longer history and the same review weeks, the daily code and the past test agree exactly. This changes how Surge's own rule is computed, not the rule.
+
+### D-2.6.4 — "Without the Nifty 100" dropped before it started
+
+The owner decided it is not needed: on the Total Market the gain was about 1 point a year. Nothing had been recorded for it. The research stays in docs/research/NO_LARGE_CAPS_TEST_2026-12-27.md.

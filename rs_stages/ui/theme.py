@@ -240,6 +240,7 @@ h1.ws-page-title{padding:0 !important;font-size:clamp(1.625rem,1.3rem + 1.2vw,2.
 .ws-foot a{border-bottom:1px solid var(--rule-strong)}
 .ws-missing{background:var(--wash);border-radius:8px;padding:16px 18px;font-size:.875rem;color:var(--sub);line-height:1.6}
 .ws-missing b{color:var(--ink)}
+.ws-old{background:var(--amber-bg);color:var(--ink);margin:4px 0 18px}
 .ws-card{border-top:1px solid var(--rule);padding:16px 0 4px}
 .ws-dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex:none}
 /* --- today: headline ----------------------------------------------------- */
@@ -323,6 +324,8 @@ table.ws-table tbody th{position:sticky;left:0;background:#fff;z-index:1}
 .ws-ev-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 40px;align-items:start}
 .ws-ev-grid .ws-card,.ws-box .ws-card{border-top:0;padding-top:4px}
 .ws-state{display:inline-block;font-size:.8125rem;font-weight:640;padding:1px 9px;border-radius:5px;white-space:nowrap}
+.ws-tag{background:var(--ink);color:#fff;letter-spacing:0;line-height:1.45;vertical-align:middle}
+table.ws-table tr.ws-group th{font-size:.8125rem;font-weight:640;color:var(--sub);padding-top:18px !important}
 .ws-signote{padding:10px 0;border-bottom:1px solid var(--rule);font-size:.875rem;line-height:1.55;max-width:84ch}
 .ws-signote b{margin-right:8px}
 [data-testid="stExpander"] details{border-radius:8px}
