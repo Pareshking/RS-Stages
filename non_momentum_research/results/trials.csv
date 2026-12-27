@@ -704,3 +704,6 @@ stage,name,setting,block,cagr,excess,ir,sharpe,vol,maxdd,turnover
 3,F3,low past-year third,discovery,0.2288,0.1149,0.8942,1.0820,0.2110,-0.5087,1.32
 3,F3,middle past-year third,discovery,0.2668,0.0824,0.6644,1.5473,0.1612,-0.3196,1.12
 3,F3,high past-year third,discovery,0.2199,0.0531,0.3940,1.3277,0.1593,-0.2806,1.21
+4,F1,frozen,validation,0.1259,-0.0102,-0.1484,0.7711,0.1735,-0.3294,0.82
+4,F2,frozen,validation,0.1744,0.0382,0.2193,0.9827,0.1804,-0.3389,0.84
+4,F3,frozen,validation,0.1243,-0.0118,-0.1711,0.8061,0.1618,-0.2821,0.78
