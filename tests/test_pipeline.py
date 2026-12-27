@@ -36,26 +36,21 @@ def test_acquire_universe_histories_downloads_every_nse_symbol(monkeypatch, tmp_
     calls = []
     fake_data = {"AAA": _history(), "BBB": _history()}
 
-    def fake_bulk(symbols, start, end, batch_size):
-        calls.append((symbols, start, end, batch_size))
+    def fake_bulk(symbols, start, end):
+        calls.append((symbols, start, end))
         return fake_data
 
-    monkeypatch.setattr("rs_stages.pipeline.download_yfinance_histories", fake_bulk)
+    monkeypatch.setattr("rs_stages.pipeline.price_histories", fake_bulk)
     got = acquire_universe_histories(csv, "2025-01-01", "2026-01-06")
     assert list(got) == ["AAA", "BBB"]
-    assert calls == [(["AAA", "BBB"], "2025-01-01", "2026-01-06", 100)]
+    assert calls == [(["AAA", "BBB"], "2025-01-01", "2026-01-06")]
 
 
-def test_acquire_universe_histories_fails_closed_on_any_symbol(monkeypatch, tmp_path):
+def test_a_symbol_without_prices_is_left_for_the_audit_to_report(monkeypatch, tmp_path):
     csv = tmp_path / "nse.csv"
     pd.DataFrame({"Symbol": ["AAA", "BBB"], "Industry": ["A", "B"]}).to_csv(csv, index=False)
-
-    def fake_bulk(symbols, start, end, batch_size):
-        raise RuntimeError("Bulk market-data acquisition failed for symbols: {'BBB.NS': 'ValueError: provider failure'}")
-
-    monkeypatch.setattr("rs_stages.pipeline.download_yfinance_histories", fake_bulk)
-    with pytest.raises(RuntimeError, match="Bulk market-data acquisition failed"):
-        acquire_universe_histories(csv, "2025-01-01", "2026-01-06")
+    monkeypatch.setattr("rs_stages.pipeline.price_histories", lambda symbols, start, end: {"AAA": _history()})
+    assert list(acquire_universe_histories(csv, "2025-01-01", "2026-01-06")) == ["AAA"]
 
 
 def test_acquire_and_build_applies_pre_market_boundary(monkeypatch, tmp_path):
@@ -63,8 +58,8 @@ def test_acquire_and_build_applies_pre_market_boundary(monkeypatch, tmp_path):
     pd.DataFrame({"Symbol": ["AAA"], "Industry": ["A"]}).to_csv(csv, index=False)
     data = _history(periods=5)
     monkeypatch.setattr(
-        "rs_stages.pipeline.download_yfinance_histories",
-        lambda symbols, start, end, batch_size: {"AAA": data},
+        "rs_stages.pipeline.price_histories",
+        lambda symbols, start, end: {"AAA": data},
     )
     result = acquire_and_build_universe_snapshots(
         csv, "2025-01-01", "2026-01-06", pd.Timestamp("2026-01-05")
@@ -80,11 +75,11 @@ def test_acquisition_never_requests_dummy_symbols(monkeypatch, tmp_path):
     ).to_csv(csv, index=False)
     requested = []
 
-    def fake_bulk(symbols, start, end, batch_size):
+    def fake_bulk(symbols, start, end):
         requested.extend(symbols)
         return {"ABC": _history(), "XYZ": _history()}
 
-    monkeypatch.setattr("rs_stages.pipeline.download_yfinance_histories", fake_bulk)
+    monkeypatch.setattr("rs_stages.pipeline.price_histories", fake_bulk)
     histories = acquire_universe_histories(csv, "2026-08-01", "2026-08-24")
     assert requested == ["ABC", "XYZ"]
     assert set(histories) == {"ABC", "XYZ"}

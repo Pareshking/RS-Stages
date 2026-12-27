@@ -14,9 +14,9 @@ import pandas as pd
 from .data import (
     DecisionSnapshot,
     build_decision_snapshot,
-    download_yfinance_histories,
     load_nse_constituents_csv,
 )
+from .prices import histories as price_histories
 
 
 @dataclass(frozen=True)
@@ -55,20 +55,12 @@ def acquire_universe_histories(
     start: str | pd.Timestamp,
     end: str | pd.Timestamp,
 ) -> dict[str, pd.DataFrame]:
-    """Acquire yfinance histories for the complete NSE universe in bulk.
+    """Price history for every symbol of the NSE universe that Paresh's file carries.
 
-    The NSE CSV remains the authority for the universe. Bulk acquisition is
-    bounded into provider-safe batches, while the returned universe remains
-    strict: a missing/invalid symbol fails the acquisition rather than being
-    silently dropped.
+    A symbol without one is left out here and reported, within a limit, by the audit.
     """
     constituents = load_nse_constituents_csv(constituents_csv)
-    return download_yfinance_histories(
-        symbols=[str(symbol) for symbol in constituents["Symbol"]],
-        start=start,
-        end=end,
-        batch_size=100,
-    )
+    return price_histories([str(symbol) for symbol in constituents["Symbol"]], start, end)
 
 
 def acquire_and_build_universe_snapshots(

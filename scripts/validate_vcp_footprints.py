@@ -6,8 +6,8 @@ still listed with history covering the period, so the detector can be measured
 against a reading made by the method's author rather than against our own
 fixtures.
 
-This cannot run in the development sandbox: Yahoo is unreachable there. It runs
-on a CI runner, which has the same network access the nightly audit uses.
+The two stocks are American, so this one check reads Yahoo (`pip install yfinance`).
+Nothing on the site uses it.
 
 The breakout dates in the source are given to the month, so rather than guess a
 session this scans candidate decision dates across the month and reports the
@@ -20,7 +20,7 @@ import sys
 
 import pandas as pd
 
-from rs_stages.data import download_yfinance_history, normalize_session_index
+from rs_stages.data import normalize_session_index
 from rs_stages.quant import footprint_label, vcp_footprint
 
 #: symbol -> (breakout month per the source, expected footprint)

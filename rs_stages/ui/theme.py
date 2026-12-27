@@ -374,7 +374,7 @@ def collapse_blank_lines(markup: str) -> str:
 
 FOOTER = (
     '<div class="ws-foot"><p><b>Research only. Not investment advice, and not a recommendation to buy or sell.</b> '
-    "Everything here describes past prices; it does not predict future returns. Prices are end of day, from yfinance; the paper portfolios use NSE closes. "
+    "Everything here describes past prices; it does not predict future returns. Prices are NSE's end-of-day prices. "
     "Check them before you act.</p>"
     '<p>Charts use <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView</a> '
     "Lightweight Charts.</p></div>"

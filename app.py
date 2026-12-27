@@ -1121,7 +1121,7 @@ def _record_detail(track: pd.DataFrame, book: str, against: str, kind: str, past
         _record_stocks(book)
     section("How it is recorded")
     note("The morning after each trading day, that day's values are added to files in this site's repository. A recorded day is never changed, and the file history shows "
-         "when each one was added. Prices are NSE closes adjusted for splits, or Screener's for a few small stocks. Dividends are left out everywhere. S1 to S6 pay for buying and selling on the first day. "
+         "when each one was added. Prices are NSE closes adjusted for splits, or Screener's for a few small stocks. Ordinary dividends are left out everywhere. S1 to S6 pay for buying and selling on the first day. "
          "Every return above is worked out from those values.")
 
 
@@ -1428,7 +1428,7 @@ def page_methodology() -> None:
             "The nine-label mechanical "
             "mapping is this project's specification adopted from the supplied NSE Signal "
             "Interpretation Guide, not a verbatim rule from either book. Prices are end-of-day from "
-            "yfinance, adjusted for splits and dividends; volume is adjusted for splits. Figures are for study, not "
+            "NSE, adjusted for splits, bonuses, demergers, rights and dividends of 10% or more, and so is volume. Figures are for study, not "
             "real-time execution.",
         ),
     ]

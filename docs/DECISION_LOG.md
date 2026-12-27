@@ -747,3 +747,9 @@ The owner asked how the paper portfolios are to be followed, with their own mome
 daily; nothing showed them by period. `rs_stages/record.py` works out every return from the saved values. A diary of holdings and daily gains per stock
 is saved from the first session, because what was held on a past day could otherwise only be rebuilt. The past test is shown apart from the live record.
 The Nifty 500 line now starts at the buying close; it had started one session earlier than the portfolios.
+
+### D-2.6.0 — One source of prices: the Paresh repository
+
+The owner asked for every price to come from Paresh. Yahoo had left old prices unadjusted for INDIAGLYCO, VEDL, TRENT, SMLMAH and PTC; Paresh's NSE and
+Screener files agree with each other on all five. Yahoo's code is removed. Ordinary dividends are no longer added back, so high-dividend stocks and trusts
+rank a little lower than before. On the 24 Dec 2026 close, 24 of 748 action labels and 21 stages changed.

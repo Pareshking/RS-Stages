@@ -13,11 +13,10 @@ from rs_stages.pipeline import acquire_universe_histories
 from rs_stages.screener import analyze_universe, analyze_universe_with_trend
 from rs_stages.quant import rs_blend, rs_returns, calendar_asof
 from rs_stages.data import (
-    INDEX_TICKERS,
     build_decision_snapshot,
-    download_index_history,
     load_nse_constituents_csv,
 )
+from rs_stages.prices import index_close
 
 #: Sessions of Close retained per symbol so the UI can draw price history and
 #: recompute the locked moving averages for a single symbol without a download.
@@ -408,7 +407,7 @@ def main() -> None:
     histories = acquire_universe_histories(args.universe, start, end)
 
     # A symbol the provider could not deliver is explicit insufficiency, not a
-    # reason to lose the other 749. Three tickers timed out against Yahoo on the
+    # reason to lose the other 749. Three tickers timed out on the
     # run of 25 Aug 2026 and one came back with no rows at all, which raised out
     # of the comprehension this replaces and aborted the whole audit before
     # anything was published.
@@ -455,19 +454,17 @@ def main() -> None:
     #
     # A failure here must not fail the audit. The index is external and the RS
     # line degrades to unavailable; breadth is ours and computed either way.
-    benchmark_ticker = INDEX_TICKERS[BENCHMARK_KEY]
     benchmark_close: pd.Series | None = None
     try:
-        benchmark_close = download_index_history(
-            benchmark_ticker, start=start, end=end
-        )["Close"].astype(float)
+        benchmark_close = index_close().astype(float)
+        benchmark_close = benchmark_close[(benchmark_close.index >= start) & (benchmark_close.index < end)]
         print(
-            f"Benchmark {benchmark_ticker}: {len(benchmark_close)} sessions "
+            f"Benchmark {BENCHMARK_KEY}: {len(benchmark_close)} sessions "
             f"{benchmark_close.index.min().date()} to {benchmark_close.index.max().date()}"
         )
     except (ImportError, ValueError, KeyError, OSError) as exc:
         print(
-            f"Benchmark {benchmark_ticker} unavailable ({type(exc).__name__}); "
+            f"Benchmark {BENCHMARK_KEY} unavailable ({type(exc).__name__}); "
             "the RS line and the breadth index column are published as unavailable"
         )
 
@@ -712,9 +709,9 @@ def main() -> None:
         if benchmark_close is not None:
             aligned = benchmark_close.reindex(pd.DatetimeIndex(breadth["Date"]))
             breadth["Benchmark_Close"] = aligned.to_numpy()
-            breadth["Benchmark_Ticker"] = benchmark_ticker
+            breadth["Benchmark_Ticker"] = BENCHMARK_KEY
             covered = int(breadth["Benchmark_Close"].notna().sum())
-            print(f"Benchmark {benchmark_ticker}: {covered} of {len(breadth)} sessions aligned")
+            print(f"Benchmark {BENCHMARK_KEY}: {covered} of {len(breadth)} sessions aligned")
         else:
             print("Benchmark absent; breadth published without the index column")
 
@@ -724,7 +721,7 @@ def main() -> None:
         raise SystemExit("Independent research-output reconciliation failures:\n" + "\n".join(failures[:100]))
 
     print(f"Decision date: {decision.date()}")
-    print(f"Yahoo history: {start.date()} to {end.date()} exclusive")
+    print(f"Price history: {start.date()} to {end.date()} exclusive")
     print(f"Universe rows after DUMMY exclusion: {len(universe)}")
     print(f"Research rows: {len(result)}")
     date_counts = pd.to_datetime(result["Date"], errors="coerce").dt.normalize().value_counts()

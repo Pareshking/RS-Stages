@@ -8,7 +8,7 @@ RS-Stages makes its decision before the upcoming NSE session opens. The latest c
 
 ## 2. Universe and Data
 
-The stock universe and Industry classification come from the NSE constituent CSV, with no F&O filtering. Market history is obtained from yfinance using adjusted Close/High and split-adjusted Volume.
+The stock universe and Industry classification come from the NSE constituent CSV, with no F&O filtering. Market history comes from the Paresh repository's nightly files of NSE prices, adjusted for splits and the like.
 
 ## 3. Relative Strength
 

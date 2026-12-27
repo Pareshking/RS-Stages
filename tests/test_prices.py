@@ -20,6 +20,10 @@ def files(monkeypatch):
         if url == prices.INDEX:
             return io.BytesIO(index.encode())
         out = io.BytesIO()
+        if url == prices.BARS:
+            pd.DataFrame({"date": [*DAYS, DAYS[0]], "symbol": ["A"] * 3 + ["B"], "close": [10.0, 11, 12, 5], "high": [11.0, 12, 13, 6],
+                          "low": [9.0, 10, 11, 4], "volume": [100.0, 200, 300, 50]}).to_parquet(out)
+            return io.BytesIO(out.getvalue())
         (nse if url == prices.NSE else screener).to_parquet(out)
         return io.BytesIO(out.getvalue())
     monkeypatch.setattr(prices, "fetch", fetch)
@@ -41,6 +45,17 @@ def test_a_file_that_stopped_updating_fails_the_job(files):
         prices.closes(["A"], DAYS[0], pd.Timestamp("2026-12-30"))
 
 
-def test_the_portfolio_jobs_do_not_use_yahoo():
-    for name in ("climb_update", "live_test_update"):
-        assert "yf" not in (pathlib.Path("scripts") / f"{name}.py").read_text() and "yfinance" not in (pathlib.Path("scripts") / f"{name}.py").read_text()
+def test_histories_give_each_symbol_its_own_sessions(files):
+    got = prices.histories(["A", "B", "GONE"], DAYS[0], DAYS[-1] + pd.Timedelta(days=1))
+    assert sorted(got) == ["A", "B"] and list(got["A"].columns) == ["Close", "High", "Low", "Volume"]
+    assert list(got["A"].index) == list(DAYS) and got["A"].loc[DAYS[1], "Volume"] == 200 and len(got["B"]) == 1
+    assert list(prices.histories(["A"], DAYS[0], DAYS[-1])["A"].index) == list(DAYS[:2])          # the end day is left out
+
+
+def test_nothing_the_site_runs_reads_yahoo():
+    """The owner's rule: Paresh is the only source of prices."""
+    root = pathlib.Path(__file__).resolve().parents[1]
+    files = [root / "app.py", root / "requirements.txt", *(root / "rs_stages").rglob("*.py"),
+             *(root / "scripts" / f"{n}.py" for n in ("climb_update", "live_test_update", "real_data_audit"))]
+    for path in files:
+        assert "yfinance" not in path.read_text(encoding="utf-8") and "yf." not in path.read_text(encoding="utf-8"), path

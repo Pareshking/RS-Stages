@@ -46,7 +46,7 @@ def run_audit(tmp_path, monkeypatch):
     ).to_csv(universe, index=False)
     output = tmp_path / "latest_research.csv"
     monkeypatch.setattr(audit, "acquire_universe_histories", lambda *a, **k: histories)
-    monkeypatch.setattr(audit, "download_index_history", lambda *a, **k: _history(0, 340))
+    monkeypatch.setattr(audit, "index_close", lambda: _history(0, 340)["Close"])
     monkeypatch.setattr(
         sys, "argv",
         ["audit", "--universe", str(universe), "--decision-date", "2026-10-24", "--output", str(output)],
