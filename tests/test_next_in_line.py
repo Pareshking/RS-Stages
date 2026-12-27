@@ -56,10 +56,11 @@ def _open():
     return at
 
 
-def test_the_section_tells_its_rule_and_its_faults():
+def test_the_section_tells_its_faults_and_not_its_rule():
     text = " ".join(m.value for m in _open().markdown)
-    for phrase in ("sell on a weekly close below", "fell 36%", "lost 17% in 2025", "found by searching", "sorted by rs place"):
+    for phrase in ("fell 36%", "lost 17% in 2025", "found by searching", "sorted by rs place"):
         assert phrase in text
+    assert "weekly close below" not in text and "21st to 90th" not in text
 
 
 def test_filters_do_not_renumber_the_places():

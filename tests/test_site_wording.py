@@ -1,4 +1,5 @@
 """Mistakes found on the live site in December 2026, pinned so they stay fixed."""
+import pathlib
 import re
 
 import numpy as np
@@ -62,3 +63,10 @@ def test_only_the_brand_loses_its_line_height():
 def test_the_site_is_called_surge_everywhere():
     text = _text(_open())
     assert "Surge<small>By Paresh Patel</small>" in text and "RS Stages" not in text
+
+
+def test_no_page_shows_how_our_own_strategies_are_calculated():
+    """The owner's rule: say what Surge and Next in line are, not their formulas. Published authors' formulas may be shown."""
+    text = re.sub(r"\s+", " ", pathlib.Path("app.py").read_text(encoding="utf-8"))
+    for giveaway in ("traightness", ".straight", "weekly closes", "200-day average (EMA)", "90th", "within 20%", "above 0.25", "0.15 to 0.25"):
+        assert giveaway not in text, giveaway

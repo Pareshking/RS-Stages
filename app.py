@@ -11,11 +11,33 @@ opens directly with ``?view=…``; ``symbol``, ``industry`` and ``stage`` narrow
 """
 from __future__ import annotations
 
+import logging
 import math
+import pathlib
+import sys
 
 import numpy as np
 import pandas as pd
 import streamlit as st
+
+
+@st.cache_resource(show_spinner=False, max_entries=1)
+def use_current_files(files: tuple) -> None:
+    """Forget the loaded copies of our own files, once each time those files change.
+
+    An update reaches the running site without a restart. This script is read again on every visit, but the files it imports
+    are kept from the first visit, so a new page could run on old code and fail. Streamlit makes simultaneous visitors wait
+    for one call, so the files are never dropped twice for the same update.
+    """
+    for name in [name for name in sys.modules if name.split(".")[0] == "rs_stages"]:
+        sys.modules.pop(name, None)
+
+
+_now = logging.makeLogRecord({})
+_started = _now.created - _now.relativeCreated / 1000   # when this server began
+if _changed := tuple(sorted((str(path), path.stat().st_mtime_ns) for path in (pathlib.Path(__file__).parent / "rs_stages").rglob("*.py")
+                            if path.stat().st_mtime > _started)):
+    use_current_files(_changed)
 
 from rs_stages import climb, live_test, record, signal_card
 from rs_stages.market import breadth_snapshot, industry_leadership
@@ -855,9 +877,8 @@ SETUPS = {
     ),
     "Next in line": (
         ui.NEXT_COLUMNS,
-        "The 21st to 90th strongest stocks among those within 20% of their 52-week high and above their 30-week line. The top 20 are left out "
-        "because a momentum portfolio usually holds stocks like them. <b>The tested rule:</b> once a week, fill 20 equal places from the top of this list; "
-        "sell on a weekly close below the 30-week line. On the Nifty 500 it made 21.9% a year from 2010 to 2026 before tax, against 10.9% for all "
+        "Strong stocks in a rising trend that sit just behind the leaders a momentum portfolio usually holds, so they may be early. "
+        "As a tested portfolio on the Nifty 500 it made 21.9% a year from 2010 to 2026 before tax, against 10.9% for all "
         "members held equally. At its worst it fell 36%, and it lost 17% in 2025. The rule was found by searching, so expect less.",
         lambda f: f,
     ),
@@ -1171,18 +1192,21 @@ def _record_stocks(book: str) -> None:
 
 
 # --- Surge ------------------------------------------------------------------
-ZONE_NOTES = {"Strong surge": "above 0.25", "Steady surge": "0.15 to 0.25", "Weak surge": "0.05 to 0.15", "No surge": "below 0.05"}
+#: The site says what Surge is, never how it is calculated: no formula, cut-off or column that gives it away.
+ZONE_NOTES = {"Strong surge": "rising fast and steadily", "Steady surge": "a clear, orderly rise", "Weak surge": "rising a little, or unevenly", "No surge": "flat or falling"}
+SURGE_IS = ("Surge looks for stocks that have risen strongly over the past year and done it steadily, rather than in a few sudden jumps. "
+            "Each stock gets one score from its prices alone, updated after each week closes. A higher score means a stronger, steadier rise.")
 
 
 def page_surge_scores() -> None:
-    heading("Surge scores", "Which stocks rose a lot in the last year, and did it in a straight line? Updated after each week closes.")
+    heading("Surge scores", "Which stocks have risen strongly and steadily over the past year? Updated after each week closes.")
     table = climb.load()["scores"]
     if table is None or table.empty:
         write(ui.missing_notice("No scores yet", "They appear after the next weekly update."))
         return
     table["zone"], table["place"] = table["score"].map(climb.zone), range(1, len(table) + 1)
     counts = table["zone"].value_counts()
-    write(ui.stat_row(ui.stat_card(z, f"{int(counts.get(z, 0))}", note=f"score {ZONE_NOTES[z]}") for z in climb.ZONES))
+    write(ui.stat_row(ui.stat_card(z, f"{int(counts.get(z, 0))}", note=ZONE_NOTES[z]) for z in climb.ZONES))
     pick = st.segmented_control("Show", ["Top 50", *climb.ZONES], default="Top 50", key="surge_zone") or "Top 50"
     shown = table.head(50) if pick == "Top 50" else table[table["zone"] == pick]
     stage = DATA.set_index("Symbol")["Stage_Label"]
@@ -1192,17 +1216,15 @@ def page_surge_scores() -> None:
         rows.append([
             ui.symbol_cell(r.symbol, COMPANY.get(r.symbol)), str(r.place), f"<b>{r.score:.2f}</b>",
             theme.DASH if pd.isna(change) else ui.signed(f"{change:+.2f}", change), ui.signed(f"{r.gain * 100:+.0f}%", r.gain),
-            f"{r.straight * 100:.0f}%", "Intact" if r.trend_ok else '<span class="down">Broken</span>', ui.stage_cell(stage.get(r.symbol)),
+            "Intact" if r.trend_ok else '<span class="down">Broken</span>', ui.stage_cell(stage.get(r.symbol)),
         ])
-    write(ui.table([("Stock", False), ("Place", True), ("Score", True), ("Week change", True), ("1-year return", True), ("Straightness", True),
-                    ("Trend", False), ("Stage", False)], rows, "Surge scores", hide=(3, 5, 6, 7),
-                   help=("", "", "1-year return × straightness", "Against last week's score", "", "100% is a straight line up",
-                         "Above the 200-day average (EMA) and within 20% of the year's highest close")))
+    write(ui.table([("Stock", False), ("Place", True), ("Score", True), ("Week change", True), ("1-year return", True),
+                    ("Trend", False), ("Stage", False)], rows, "Surge scores", hide=(3, 5, 6),
+                   help=("", "", "Higher means a stronger, steadier rise", "Against last week's score", "", "Whether the long-term rise is still holding", "")))
     if len(shown) > 200:
         note(f"First 200 of {len(shown)} shown.")
     note(f'<div style="margin-top:10px">Week ending {fmt_date(table["week"].iloc[0])}, {len(table)} stocks with a full year of prices. '
-         "<b>Score = 1-year return × straightness</b>, from 53 weekly closes; a falling stock scores 0. Straightness is the year's net move divided by all "
-         "the weekly moves added up. In past tests it added little to the plain 1-year return, so read a high score as “strong stock”, not as a safer one.</div>")
+         f"{SURGE_IS} In past tests it did little better than picking the biggest 1-year gains, so read a high score as “strong stock”, not as a safer one.</div>")
 
 
 def page_surge_portfolio() -> None:
@@ -1220,11 +1242,11 @@ def page_surge_portfolio() -> None:
         first = climb.choose(ranked, "monthly", set())[1][: climb.SIZE]
         section("First 20 stocks")
         rows = [[ui.symbol_cell(s, COMPANY.get(s)), "5%", f"<b>{ranked.at[s, 'score']:.2f}</b>",
-                 ui.signed(f"{ranked.at[s, 'gain'] * 100:+.0f}%", ranked.at[s, "gain"]), f"{ranked.at[s, 'straight'] * 100:.0f}%"] for s in first]
-        write(ui.table([("Stock", False), ("Share", True), ("Score", True), ("1-year return", True), ("Straightness", True)], rows, "First 20 stocks", hide=(4,)))
+                 ui.signed(f"{ranked.at[s, 'gain'] * 100:+.0f}%", ranked.at[s, "gain"])] for s in first]
+        write(ui.table([("Stock", False), ("Share", True), ("Score", True), ("1-year return", True)], rows, "First 20 stocks"))
     else:
         now = track.iloc[-1]
-        notes = {"monthly": "after costs", "weekly": "top 20 only, changed every week", "all": "the fair comparison", "nifty500": "without dividends"}
+        notes = {"monthly": "after costs", "weekly": "changed every week", "all": "the fair comparison", "nifty500": "without dividends"}
         write(ui.stat_row(
             ui.stat_card(names[k], f"{now[k] - 100:+.1f}%", note=notes[k], swatch=colours[k], tone="up" if now[k] > 100 else "down" if now[k] < 100 else "")
             for k in names))
@@ -1247,10 +1269,9 @@ def page_surge_portfolio() -> None:
                 [("Stock", False), ("Bought", False), ("Sold", False), ("Result after costs", True)],
                 [[ui.symbol_cell(r.symbol, COMPANY.get(r.symbol)), fmt_date(r.bought), fmt_date(r.sold), percent(r.gain * 100)] for r in done.head(100).itertuples()],
                 "Stocks sold", hide=(1,)))
-    section("The rules")
-    note("Once a month, on the last Friday's scores: hold up to 20 stocks at 5% each when bought. Buy the highest scores whose trend is intact. Sell when a stock drops "
-         "below 90th place or its trend breaks. Orders fill at the next session's close, at 0.15% a side; no stock may stay above 15%. Prices are adjusted for splits, "
-         "not dividends.<br><br><b>Past tests.</b> About 29% a year on the Nifty Total Market since Nov 2021 with falls of up to 38%, and about 22% a year on the Nifty 500 "
+    section("How it works")
+    note("The portfolio holds up to 20 of the strongest Surge stocks in equal amounts when bought. It is reviewed once a month: stocks that have weakened are sold and "
+         "stronger ones take their place. Results are after trading costs. Prices are adjusted for splits, not dividends.<br><br><b>Past tests.</b> About 29% a year on the Nifty Total Market since Nov 2021 with falls of up to 38%, and about 22% a year on the Nifty 500 "
          "since 2010 with falls of up to 45%, before tax. This rule was picked after seeing that history, so expect less. Judge it on the live record here, against all "
          "stocks held equally.")
 
@@ -1280,11 +1301,13 @@ def page_methodology() -> None:
     section("Action labels")
     write(ui.table([("Label", False), ("When a stock gets it", False), ("Today", True)],
                    [[ui.action_chip(label), rule, f"{int((DATA['Action'] == label).sum()):,}"] for label, rule in ACTION_RULES], "Action labels"))
+    section("Surge")
+    note(SURGE_IS + " The Surge portfolio follows the strongest of these stocks on paper. The exact calculation is our own and is not published here.")
     section("How far to trust it")
     note("In a test on the Nifty 500 from 2018 to 2026, holding the 20 BUY stocks with the highest RS, reviewed weekly, made 21.7% a year before tax against "
          "9.9% for all members held equally. At its worst it lost 43%. That is close to a plain momentum strategy, so it adds little to one you already run. "
          "Past tests always look better than what follows; the paper portfolios on this site are there to check.")
-    section("Every formula")
+    section("Stage, RS and signal formulas")
     sections = [
         (
             "The universe",
