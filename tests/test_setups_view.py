@@ -17,8 +17,8 @@ ENTRYPOINT = str(Path(__file__).resolve().parent.parent / "app.py")
 #: Every published pre-breakout condition needs a home in this view.
 REQUIRED_SECTIONS = [
     "Trend template",
-    "RS leading price",
-    "Contracting base",
+    "RS line new high before price",
+    "VCP",
     "Stage 1 ready",
 ]
 
@@ -50,7 +50,7 @@ def test_every_published_condition_has_a_section():
 
 
 def test_the_view_opens_on_a_section_that_can_hold_names():
-    """RS leading price is legitimately empty most days; opening there reads as broken."""
+    """RS line new high before price is legitimately empty most days; opening there reads as broken."""
     assert _chips(_setups()).value == "Trend template"
 
 
@@ -67,23 +67,23 @@ def test_the_trend_template_section_states_its_thresholds_are_provisional():
 
 def test_the_rs_divergence_section_states_the_five_percent_gap():
     """The gap is ours and changes the field's meaning, so it must be visible."""
-    assert "5%" in _text(_setups("RS leading price"))
+    assert "5%" in _text(_setups("RS line new high before price"))
 
 
 def test_an_empty_section_explains_itself_rather_than_rendering_blank():
     """An unmet condition and an absent field are different facts."""
-    text = _text(_setups("RS leading price"))
+    text = _text(_setups("RS line new high before price"))
     if "No stock currently matches" in text:
         assert "750" in text and "not a missing artifact" in text
 
 
 def test_the_stacked_section_exists():
     """The sections are evidence to combine, not alternatives to choose between."""
-    assert "Stacked (2+)" in list(_chips(_setups()).options)
+    assert "Multiple setups (2+)" in list(_chips(_setups()).options)
 
 
 def test_the_stacked_section_renders():
-    assert not _setups("Stacked (2+)").exception
+    assert not _setups("Multiple setups (2+)").exception
 
 
 def test_evidence_counts_every_condition_and_no_more():

@@ -53,12 +53,43 @@ filters (`?view=Screener&industry=Healthcare`, `?view=Stock&symbol=TCS`). Older 
 | Market | Overview (`Market`) | How many stocks take part, and how that moved. |
 | | `Industries` | Industries by median RS. |
 | | What changed (`Movers`) | Stocks that crossed a line between the last two closes, one kind at a time. |
-| Portfolios | `Track record` | How every paper portfolio is doing: by period, day, week, month, quarter and year. One choice, live record or past test, applies to the whole page; the two are never joined into one figure. All portfolios start on the same day. Surge carries the "Main" tag and comes first; Surge weekly and S1 to S6 are called experiments. Beside any past figure the page says how the rule was chosen. |
+| Portfolios | `Track record` | How every paper portfolio is doing: by period, day, week, month, quarter and year. One choice, live record or backtest, applies to the whole page; the two are never joined into one figure. All portfolios start on the same day. Surge carries the "Main" tag and comes first; The Surge variants and S1 to S6 are called experiments. Beside any backtest figure the page says how the rule was chosen. |
 | | `Surge portfolio` | The 20-stock paper portfolio picked by surge score. |
 | | Surge scores (`Surge`) | Every stock's score. |
 | | `Live test` | Six fixed lists followed for a year. |
-| Guide | `Methodology` | What the numbers mean, what Surge is (never its formula, nor Next in line's), and the published stage, RS and signal formulas. |
+| Guide | `Methodology` | What the numbers mean, what Surge is (never its formula, nor Next in line's), and the published stage, RS and signal formulas, and a glossary. |
 | (search, or any stock name) | `Stock` | One stock. |
+
+## Terminology
+
+One idea has one name on every page, and it is the name investment sites use. A short plain meaning goes in the tooltip, a
+note beside the figure, or the Guide's glossary (phones have no tooltips, so never only in a tooltip).
+`tests/test_terminology.py` fails if an old wording returns.
+
+| Term | Meaning | Old wording |
+| --- | --- | --- |
+| Backtest / Live | Rule tried on past prices / followed day by day on paper | Past test |
+| Benchmark | What a portfolio is measured against | Compare with, Comparison |
+| Excess return (pp) | Portfolio return minus benchmark return, in percentage points. Not alpha: it is not adjusted for risk | Lead, points ahead |
+| CAGR | Compound annual growth rate | A year, since the start |
+| Since inception, MTD, YTD | From the first day, month to date, year to date | Since the start, Month so far, Year so far |
+| Max drawdown, Current drawdown | Deepest fall from a peak, and the one now | Largest fall, Below its peak now |
+| Volatility, Beta, Tracking error | All annualised except beta | Yearly swing, Move per 1%, Usual gap |
+| Months beating benchmark | Months with a positive excess return | Months ahead |
+| Trailing returns, Returns by period | Look-backs to the last close, and each day, month or year | By period, Return record |
+| Equal-weight universe | Every stock the portfolio could have picked, in equal amounts | All stocks equally |
+| Nifty 500 TRI / Nifty 500 (price return) | With / without dividends | With / without dividends |
+| Contribution to return, Top contributors, Top detractors | Points each stock added or took away | Which stocks made it, Helped most, Hurt most |
+| Rebalance, Weight, Win rate, Closed trades | | Review, Share, Sold at a profit, Sold |
+| 10-week MA, 30-week MA, 50-DMA, 200-DMA | Moving averages | 10-week line, 50-session average |
+| RS line new high before price | RS line at a 52-week high, price not | RS leading price |
+| VCP | Volatility contraction pattern | Contracting base, Tightening range |
+| Pivot | Price a stock must close above to break out | Next breakout level, Level it broke out of |
+| Relative volume, Up/down volume, Volume dry-up | | Volume ratio, U/D ratio, Volume now |
+| Avg daily turnover, Distribution, Extended | | Traded a day, Heavy selling, Far above the line |
+
+Ours, with no standard name, so kept and explained: Surge and its zones, S1 to S6, Next in line, Stage 1 ready, Trend health,
+Tighter steps and the nine Action labels. Portfolio keys used in links (`Surge weekly`, `Half cash`) did not change.
 
 ## Action framework
 
@@ -143,17 +174,17 @@ No copy in this view may assert that a move will happen.
 Each section is one published condition, named for its source and section:
 
 1. **Trend template** — all eight criteria satisfied (§5.1).
-2. **RS leading price** — relative strength at a 52-week high while price is
+2. **RS line new high before price** — relative strength at a 52-week high while price is
    still meaningfully below its own (§4.1). The ordering is the signal.
-3. **Contracting base** — contracting range on drying volume within a Stage 2 base
+3. **VCP** — contracting range on drying volume within a Stage 2 base
    (§10.5).
-4. **Stage 1 readiness** — a count in [0, 5] over stocks coming out of a decline. Its text must say that
+4. **Stage 1 ready** — a count in [0, 5] over stocks coming out of a decline. Its text must say that
    high counts did not lead to better returns in the tests. The section
    selects 4 or better.
 
 A fifth section, **Next in line** (LOCKED_SPEC 11.2), is a ranking and not a pre-breakout condition: it does not
 enter the evidence count. It opens in place order, shows Action beside the place because the two can disagree, and
-its text must state the tested rule, the worst fall, the losing year and that the rule was found by searching.
+its text must state the tested rule, the max drawdown, the losing year and that the rule was found by searching.
 
 ### The sections are evidence to combine, not a menu to choose from
 
@@ -163,7 +194,7 @@ confirmed (a trend already established). None is better than another, and the
 view must not imply a ranking between them.
 
 What does rank is how many a name satisfies at once. Every row therefore carries
-an **evidence count** over the four conditions, a **Stacked (2+)** section
+an **evidence count** over the four conditions, a **Multiple setups (2+)** section
 selects the names carrying more than one, and "Most conditions met" is a sort. The default sort is RS, which the table shows.
 Without it each condition is a separate list and the reader has no way to see
 that a name appears on several — which is the one thing the four lists jointly
@@ -179,7 +210,7 @@ One-click lists, each a composition of already-published fields in the
 source books' terms. A preset may **never** introduce a rule that does not
 already exist as a published field:
 
-`BUY`, `SELL`, `Tightening range`, `RS leading price`, `Trend template`.
+`BUY`, `SELL`, `VCP`, `RS line new high before price`, `Trend template`.
 
 Each carries a one-line description saying what it holds. `Trend
 template` must additionally state that its thresholds are provisional.

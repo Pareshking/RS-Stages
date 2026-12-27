@@ -211,9 +211,9 @@ def fact_grid(items: Iterable[tuple[str, str]]) -> str:
 
 #: What each Stage means, in the order a trend passes through them.
 STAGE_MEANING = {
-    "Stage 2": "above a rising 30-week line",
+    "Stage 2": "above a rising 30-week MA",
     "Stage 3": "was rising, now stalling",
-    "Stage 4": "below a falling 30-week line",
+    "Stage 4": "below a falling 30-week MA",
     "Stage 1": "was falling, now steadying",
 }
 
@@ -345,19 +345,19 @@ SCREENER_COLUMNS = {
     "rs": ("RS", False, False, "Relative strength: 99 is stronger than almost every other stock, 1 weaker"),
     "range": ("52-week range", False, True, "Where the price sits between its 52-week low and high"),
     "industry": ("Industry", False, True, "NSE's own industry field"),
-    "stage": ("Stage", False, True, "Where the price sits against its 30-week line"),
-    "ext": ("From 30-week line", True, True, "How far the price is above or below its 30-week line. Amber beyond +20%"),
-    "ud": ("Up/down volume", True, True, "Volume on rising days over volume on falling days, 50 sessions. Above 1.3 is buying, below 0.7 selling"),
-    "volume": ("Volume", True, True, "Last session's volume against the average of the 50 before"),
-    "slope": ("Line slope", True, True, "Change in the 30-week line over 10 sessions"),
+    "stage": ("Stage", False, True, "Where the price sits against its 30-week MA"),
+    "ext": ("From 30-week MA", True, True, "How far the price is above or below its 30-week MA. Amber beyond +20%"),
+    "ud": ("Up/down volume", True, True, "Volume on rising days over volume on falling days, 50 sessions. Above 1.3 is accumulation (buying), below 0.7 distribution (selling)"),
+    "volume": ("Relative volume", True, True, "Last session's volume against the average of the 50 before"),
+    "slope": ("30-week MA slope", True, True, "Change in the 30-week moving average over 10 sessions"),
     "evidence": ("Conditions met", False, False, "How many of the four setup conditions the stock meets"),
-    "rsline": ("RS line", False, True, "Price against the Nifty 500. \u201cLeading\u201d: the line is at a 52-week high before the price is"),
-    "contraction": ("Range now", True, True, "Size of recent price swings against the start of the base. 0.60\u00d7 or less is tight"),
-    "dryup": ("Volume now", True, True, "Last 10 sessions against the 50 before. 0.80\u00d7 or less is quiet"),
-    "pivot": ("To breakout", True, False, "Distance up to the highest high of the last 50 sessions"),
-    "template": ("Template", True, True, "Minervini's trend template: conditions met out of 8"),
+    "rsline": ("RS line", False, True, "Price against the Nifty 500. \u201cNew high before price\u201d: the line is at a 52-week high and the price is not yet"),
+    "contraction": ("Contraction", True, True, "Size of recent price swings against the start of the base. 0.60\u00d7 or less is tight"),
+    "dryup": ("Volume dry-up", True, True, "Last 10 sessions against the 50 before. 0.80\u00d7 or less is quiet"),
+    "pivot": ("To pivot", True, False, "Distance up to the pivot, the highest high of the last 50 sessions"),
+    "template": ("Trend template", True, True, "Minervini's trend template: conditions met out of 8"),
     "readiness": ("Readiness", False, False, "Stage 1 stocks only: conditions met out of 5"),
-    "place": ("RS place", True, False, "Rank by RS among stocks near their 52-week high"),
+    "place": ("RS rank", True, False, "Rank by RS among stocks near their 52-week high"),
     "action": ("Action", False, False, "The label the rules give. See Guide"),
 }
 DEFAULT_COLUMNS = ("symbol", "price", "day", "trend", "r3m", "r12m", "rs", "range", "stage", "action")
@@ -377,8 +377,8 @@ NEXT_COLUMNS = ("symbol", "place", "price", "trend", "rs", "ext", "pivot", "stag
 #: lists them. Evidence is how many a stock satisfies at once.
 SETUP_CONDITIONS = (
     ("Trend template", "Trend_Template_Pass"),
-    ("RS leading price", "RS_Line_NH_Before_Price"),
-    ("Contracting base", "VCP_Setup"),
+    ("RS line new high before price", "RS_Line_NH_Before_Price"),
+    ("VCP", "VCP_Setup"),
     ("Stage 1 ready", "Stage1_Readiness"),
 )
 
@@ -412,8 +412,8 @@ def _cell(key: str, row: pd.Series, trend: Sequence[float] | None, day: Any) -> 
         return range_track(row.get("Low_52W"), row.get("Close"), row.get("High_52W"))
     if key == "rsline":
         if bool(row.get("RS_Line_NH_Before_Price")):
-            return '<b class="up">Leading</b>'
-        return "At high" if bool(row.get("RS_Line_At_High")) else missing
+            return '<b class="up">New high before price</b>'
+        return "New high" if bool(row.get("RS_Line_At_High")) else missing
 
     field = {
         "place": "RS_Place", "ud": "U_D", "ext": "Ext_Pct", "r3m": "R3M", "r12m": "R12M", "volume": "Volume_Ratio",
@@ -441,7 +441,7 @@ def _cell(key: str, row: pd.Series, trend: Sequence[float] | None, day: Any) -> 
     if key == "dryup":
         return _toned(f"{value:.2f}×", "up" if value <= 0.80 else "")
     if key == "pivot":
-        return _toned("Through", "up") if value < 0 else _toned(f"+{value:.1f}%", "up" if value <= 3.0 else "")
+        return _toned("Above", "up") if value < 0 else _toned(f"+{value:.1f}%", "up" if value <= 3.0 else "")
     if key == "template":
         return _toned(f"{int(value)}/8", "up" if value == 8 else "")
     if key == "evidence":
@@ -525,10 +525,10 @@ def industry_table(frame: pd.DataFrame) -> str:
             f"{int(to_float(row.get('Near_High')))}",
         ])
     return table(
-        [("Industry", False), ("Stocks", True), ("Median RS", False), ("Above 30-week line", True), ("Median 3M", True),
+        [("Industry", False), ("Stocks", True), ("Median RS", False), ("% above 30-week MA", True), ("Median 3M", True),
          ("In Stage 2", True), ("Near 52-week high", True)],
         rows, "Industries", hide=(1, 5, 6),
-        help=("", "", "The middle stock's relative strength", "Share of the industry's stocks above their own 30-week line",
+        help=("", "", "The middle stock's relative strength", "Share of the industry's stocks above their own 30-week moving average",
               "The middle stock's 3-month return", "", "Within 3% of the 52-week high"),
     )
 

@@ -54,8 +54,8 @@ def test_atherenerg_is_top_2_percent():
 def test_hfcl_volume_fails_the_breakout_threshold_but_ud_confirms():
     """HFCL: vol 0.52x is not met; U/D 2.01 is accumulating."""
     rows = {r.signal: r for r in signal_rows(_row(Volume_Ratio=0.52, U_D=2.01, Ext_Pct=66.0))}
-    assert rows["Volume ratio"].status == "unmet"
-    assert rows["U/D ratio"].status == "met"
+    assert rows["Relative volume"].status == "unmet"
+    assert rows["Up/down volume"].status == "met"
     assert extension_band(66.0)[0] == "extended"
 
 
@@ -66,7 +66,7 @@ def test_hscl_heavy_distribution_conflicts_with_stage_2():
     note = conflict_note(row)
     assert "contradicts" in note and "does not change the Action" in note
     rows = {r.signal: r for r in signal_rows(row)}
-    assert rows["U/D ratio"].status == "caution"
+    assert rows["Up/down volume"].status == "caution"
     # +12% is the guide's "normal range".
     assert extension_band(12.0)[0] == "normal range"
 
@@ -81,7 +81,7 @@ def test_reliance_stage_4_with_rs_99_is_the_conflict_case():
     assert "never hold Stage 4" in source_line(row)
     rows = {r.signal: r for r in signal_rows(row)}
     assert rows["Stage"].status == "unmet"
-    assert rows["30-week slope"].status == "unmet"
+    assert rows["30-week MA slope"].status == "unmet"
 
 
 # --- the case that prompted this work ---------------------------------------
@@ -93,7 +93,7 @@ def test_a_hairline_crossing_is_called_out_not_dressed_up():
     band, tone = extension_band(row["Ext_Pct"])
     assert band == "at the line"
     assert tone == "warn"
-    assert "sitting on the 30-week line" in caution_note(row)
+    assert "sitting on the 30-week MA" in caution_note(row)
     note = conflict_note(row)
     assert "by a hair" in note
     assert "lags most of the universe" in note
@@ -112,7 +112,7 @@ def test_a_wait_names_every_missing_condition():
     note = wait_note(row, "WAIT")
     assert "Stage 1" in note and "needs 80" in note
     assert "extended" not in note      # a caution, no longer a reason to wait
-    assert "below the 50-session average" in note
+    assert "below the 50-DMA" in note
 
 
 def test_no_wait_note_when_the_action_is_not_waiting():
@@ -140,8 +140,8 @@ def test_unavailable_values_render_as_a_dash_not_a_zero():
 
 def test_infinite_ud_is_shown_as_infinity_not_a_crash():
     rows = {r.signal: r for r in signal_rows(_row(U_D=float("inf")))}
-    assert rows["U/D ratio"].value == "∞"
-    assert rows["U/D ratio"].status == "met"
+    assert rows["Up/down volume"].value == "∞"
+    assert rows["Up/down volume"].status == "met"
     assert volume_state(_row(U_D=float("inf"))) == "strong accumulation"
 
 
@@ -254,7 +254,7 @@ def test_oneil_checklist_has_three_items_without_v22_fields():
     assert len(checklist) == 3
     assert [label for label, _ in checklist] == [
         "Relative strength 80 or better (leadership)",
-        "Volume above 1.5× confirms a breakout",
+        "Relative volume above 1.5× confirms a breakout",
         "Up/down volume above 1.3 confirms accumulation (IBD's own mark is 1.0)",
     ]
 
@@ -264,8 +264,8 @@ def test_oneil_checklist_gains_two_items_when_the_rs_line_is_published():
     checklist = oneil_checklist(row)
     assert len(checklist) == 5
     by_label = dict(checklist)
-    assert by_label["Relative-strength line at a 52-week high"] is True
-    assert by_label["Relative strength leading price out of the base"] is False
+    assert by_label["RS line at a 52-week high"] is True
+    assert by_label["RS line at a new high before price"] is False
 
 
 def test_oneil_checklist_marks_match_the_same_thresholds_signal_rows_uses():
@@ -274,7 +274,7 @@ def test_oneil_checklist_marks_match_the_same_thresholds_signal_rows_uses():
     checklist = dict(oneil_checklist(row))
     rows = {r.signal: r.status for r in signal_rows(row)}
     assert checklist["Relative strength 80 or better (leadership)"] == (rows["Relative strength"] == "met")
-    assert checklist["Volume above 1.5× confirms a breakout"] == (rows["Volume ratio"] == "met")
+    assert checklist["Relative volume above 1.5× confirms a breakout"] == (rows["Relative volume"] == "met")
 
 
 def test_each_author_is_credited_only_with_their_own_rules():

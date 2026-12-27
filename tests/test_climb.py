@@ -141,7 +141,7 @@ def test_portfolio_page_after_it_has_started(tmp_path, monkeypatch):
     at.run()
     assert not at.exception
     page = " ".join(m.value for m in at.markdown)
-    assert "Holding now" in page and "Sold" in page and "26 Feb 2027" in page
+    assert "Current holdings" in page and "Closed trades" in page and "26 Feb 2027" in page
 
 
 def test_the_daily_job_reads_enough_prices_for_a_settled_average():

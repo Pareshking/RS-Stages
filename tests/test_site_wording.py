@@ -39,7 +39,7 @@ def test_no_undefined_colour_or_leaked_colour_name(view):
 
 
 def test_a_stock_below_its_line_is_not_said_to_be_above_it():
-    assert "Above the 30-week line" not in _text(_open("Stock", symbol="STLTECH"))
+    assert "Above the 30-week MA" not in _text(_open("Stock", symbol="STLTECH"))
 
 
 def test_one_company_is_not_shown_as_a_leading_industry():

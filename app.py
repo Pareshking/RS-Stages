@@ -76,11 +76,13 @@ SECTION_OF = {view: section for section, views in SECTIONS.items() for view in v
 #: Every paper portfolio with a record: key -> name. The keys are used in links. MAIN is the one that matters; the rest are experiments beside it.
 MAIN = "Surge"
 VARIANTS = {
-    "Surge weekly": ("weekly", "Surge, changed every week", "It keeps only the 20 strongest stocks and is changed every week instead of once a month."),
-    "Half cash": ("half", "Surge, half in cash in weak markets", "It holds what Surge holds. When the Nifty 500 ends a week below its 200-day average, half the money moves to cash. "
+    "Surge weekly": ("weekly", "Surge weekly rebalance", "It keeps only the 20 strongest stocks and is rebalanced weekly instead of monthly."),
+    "Half cash": ("half", "Surge with 200-DMA cash filter", "It holds what Surge holds. When the Nifty 500 ends a week below its 200-day moving average (200-DMA), half the money moves to cash. "
                   "It goes back in once the index ends a week above it. The cash earns nothing here."),
 }
 BOOKS = {"Surge": "Surge portfolio"} | {k: name for k, (_, name, _) in VARIANTS.items()} | {k: name for k, (name, _) in live_test.RULES.items()}
+#: Names short enough for a button, a table head and a file. The rest use their key.
+SHORT = {"Half cash": "Surge 200-DMA filter"}
 #: Pages whose numbers come from the paper portfolios' own daily jobs.
 PORTFOLIO_VIEWS = {"Track record", "Surge portfolio", "Live test"}
 #: Addresses used before the pages were renamed, so saved links still open.
@@ -258,7 +260,7 @@ def missing(key: str) -> bool:
         return False
     titles = {
         "panel": "Price history is not published yet",
-        "previous": "The day before is not available to compare with",
+        "previous": "The previous day's data is not available",
         "breadth": "Market history is not published yet",
         "v21_fields": "This snapshot predates locked-spec v2.1",
         "v22_fields": "The setup measurements are not published yet",
@@ -319,16 +321,16 @@ if VIEW not in PORTFOLIO_VIEWS:       # those check their own dates
 # --- Today ------------------------------------------------------------------
 #: Movers groups on this page: (published label, plain wording).
 BETTER = (
-    ("Entered Stage 2 — Advancing", "started advancing (Stage 2)"),
+    ("Entered Stage 2 — Advancing", "entered Stage 2 (advancing)"),
     ("New breakout", "broke out on heavy volume"),
     ("Moved within 3% of the 52-week high", "came within 3% of a 52-week high"),
-    ("Reclaimed the 10-week line", "moved back above the 10-week line"),
+    ("Reclaimed the 10-week MA", "moved back above the 10-week MA"),
 )
 WORSE = (
-    ("Left Stage 2 — Advancing", "stopped advancing (left Stage 2)"),
-    ("Entered Stage 4 — Declining", "started declining (Stage 4)"),
-    ("New distribution warning", "show heavier selling than buying"),
-    ("Lost the 10-week line", "fell below the 10-week line"),
+    ("Left Stage 2 — Advancing", "left Stage 2 (no longer advancing)"),
+    ("Entered Stage 4 — Declining", "entered Stage 4 (declining)"),
+    ("New distribution warning", "show distribution (heavy selling)"),
+    ("Lost the 10-week MA", "fell below the 10-week MA"),
 )
 
 
@@ -354,13 +356,13 @@ def page_dashboard() -> None:
         write(
             f'<h1 class="ws-lead">{lead}</h1>'
             f'<div class="ws-lead-sub"><b style="color:var(--ink)">{fmt_pct(share, 0, signed=False)}</b> of stocks closed above their '
-            f"30-week average line on {fmt_date(SNAP.decision_date)}{then}.</div>"
+            f"30-week moving average (MA) on {fmt_date(SNAP.decision_date)}{then}.</div>"
         )
     with right:
         if history is None:
             missing("breadth")
         else:
-            draw([{"data": points(history, "Pct_Above_MA_30W", 1), "name": "Stocks above their 30-week line", "color": theme.STAGE_COLORS["Stage 2"],
+            draw([{"data": points(history, "Pct_Above_MA_30W", 1), "name": "% of stocks above 30-week MA", "color": theme.STAGE_COLORS["Stage 2"],
                    "area": True, "unit": "%", "digits": 0}], "today", 260)
 
     lag_notice()
@@ -371,11 +373,11 @@ def page_dashboard() -> None:
     ranked = DATA.sort_values("RS_Score", ascending=False)
     buys = ranked[ranked["Action"].isin(["BUY", "BUY★"])]
     if buys.empty:
-        write(ui.missing_notice("No stock has a BUY label today", "A BUY needs Stage 2, RS of 80 or more and a price above the 50-session average."))
+        write(ui.missing_notice("No stock has a BUY label today", "A BUY needs Stage 2, RS of 80 or more and a price above the 50-DMA."))
     else:
         stock_table(buys.head(10), ("symbol", "price", "day", "trend", "r3m", "r12m", "rs", "range", "industry", "action"), "rs", "Strongest stocks with a BUY label")
         note('<div style="margin-top:10px">A list to study, not advice. These stocks have already risen a lot, so they overlap with any momentum '
-             "portfolio. BUY★ means the stock broke out in the last 10 sessions and is still within 5% of that level.</div>")
+             "portfolio. BUY★ means the stock broke out in the last 10 sessions and is still within 5% of its pivot, the price it broke out from.</div>")
 
     section("What changed since the last close", "Every change", "?view=Movers")
     groups = {} if SNAP.previous is None else transitions(DATA, SNAP.previous)
@@ -397,7 +399,7 @@ def page_dashboard() -> None:
         for column, title, part, low in zip(st.columns(2, gap="large"), ("Strongest", "Weakest"), (rows[:6], rows[-6:][::-1]), (False, True)):
             with column:
                 write(f'<div class="ws-h3">{title}</div>' + ui.bar_rows(part, low))
-        note(f"The middle stock's relative strength, 1 to 99. Industries with fewer than {MIN_INDUSTRY} stocks are left out here.")
+        note(f"Median RS (relative strength, 1 to 99): the middle stock of each industry. Industries with fewer than {MIN_INDUSTRY} stocks are left out here.")
 
     section("Paper portfolios", "Track record", ui.query_href(view="Track record"))
     note(portfolio_line())
@@ -409,11 +411,11 @@ def portfolio_line() -> str:
     if track is None or len(track) < 2:
         return "The Surge portfolio and the six Live test lists start at the close on 28 Dec 2026. No real money is involved."
     now = track.iloc[-1]
-    text = (f"<b>Surge portfolio {now['monthly'] - 100:+.1f}%</b> since 28 Dec 2026, against {now['all'] - 100:+.1f}% for all stocks held equally "
-            f"and {now['nifty500'] - 100:+.1f}% for the Nifty 500 without dividends.")
+    text = (f"<b>Surge portfolio {now['monthly'] - 100:+.1f}%</b> since 28 Dec 2026, against {now['all'] - 100:+.1f}% for the equal-weight universe "
+            f"and {now['nifty500'] - 100:+.1f}% for the Nifty 500 (price return).")
     if live is not None and len(live) > 1:
-        ahead = sum(live.iloc[-1][k] > live.iloc[-1]["universe"] for k in live_test.RULES)
-        text += f" {ahead} of the 6 Live test lists are ahead of all eligible stocks held equally."
+        beating = sum(live.iloc[-1][k] > live.iloc[-1]["universe"] for k in live_test.RULES)
+        text += f" {beating} of the 6 Live test lists are beating their equal-weight universe."
     return text + " No real money is involved."
 
 
@@ -463,7 +465,7 @@ SORTS = {
     "RS (low to high)": ("RS_Score", True, "rs"),
     "3-month return": ("R3M", False, "r3m"),
     "1-year return": ("R12M", False, "r12m"),
-    "Distance above 30-week line": ("Ext_Pct", False, "ext"),
+    "Extension from 30-week MA": ("Ext_Pct", False, "ext"),
     "Up/down volume": ("U_D", False, "ud"),
     "Symbol (A–Z)": ("Symbol", True, "symbol"),
 }
@@ -472,17 +474,17 @@ SORTS = {
 SCREENER_PRESETS = {
     "All": ("", lambda f: f),
     "BUY": (
-        "Stage 2, RS 80 or more, above the 50-session average. The past test bought the 20 with the highest RS, not the whole list. "
+        "Stage 2, RS 80 or more, above the 50-DMA. The backtest bought the 20 with the highest RS, not the whole list. "
         "BUY★ did not do clearly better than BUY.",
         lambda f: f[f["Action"].isin(["BUY", "BUY★"])],
     ),
     "SELL": ("Stage 4, or Stage 3 with RS below 50. For stocks you hold.", lambda f: f[f["Action"] == "SELL"]),
-    "Tightening range": (
-        "Price swings shrinking and volume drying up over the last 50 sessions, in Stage 2.",
+    "VCP": (
+        "Volatility contraction pattern: price swings shrinking and volume drying up over the last 50 sessions, in Stage 2.",
         lambda f: f[flag(f, "VCP_Setup")],
     ),
-    "RS leading price": (
-        "Strength against the Nifty 500 is at a 52-week high while the price is still at least 5% below its own.",
+    "RS line new high before price": (
+        "The RS line (price against the Nifty 500) is at a 52-week high while the price is still at least 5% below its own.",
         lambda f: f[flag(f, "RS_Line_NH_Before_Price")],
     ),
     "Trend template": (
@@ -507,7 +509,7 @@ def page_screener() -> None:
         more = st.columns([4, 3, 3], vertical_alignment="center")
         actions = more[0].multiselect("Action", ACTION_ORDER, key="screener_action", placeholder="Any label")
         rs_low, rs_high = more[1].slider("RS between", 1, 99, (1, 99), key="screener_rs")
-        liquid_only = more[2].toggle("Only stocks trading above ₹5 Cr a day", key="screener_liquid", help="Average of the last 20 sessions.")
+        liquid_only = more[2].toggle("Avg daily turnover above ₹5 Cr", key="screener_liquid", help="Average traded value of the last 20 sessions.")
 
     description, predicate = SCREENER_PRESETS[preset]
     view = predicate(DATA)
@@ -553,7 +555,7 @@ def page_screener() -> None:
 INDUSTRY_SORTS = {
     "Median RS (high to low)": ("Median_RS", False),
     "Median RS (low to high)": ("Median_RS", True),
-    "Share above 30-week line": ("Participation_Pct", False),
+    "% above 30-week MA": ("Participation_Pct", False),
     "Median 3-month return": ("Median_R3M", False),
     "Number of stocks": ("Stocks", False),
     "Industry (A–Z)": ("Industry", True),
@@ -568,7 +570,7 @@ def page_industries() -> None:
         return
     enough = industries[industries["Stocks"] >= MIN_INDUSTRY]
     top, bottom = enough["Industry"].iloc[0], enough["Industry"].iloc[-1]
-    heading("Industries", f"{ui.esc(top)} is the strongest and {ui.esc(bottom)} the weakest, by the middle stock's relative strength. {CLOSE_ON}")
+    heading("Industries", f"{ui.esc(top)} is the strongest and {ui.esc(bottom)} the weakest, by median RS (relative strength). {CLOSE_ON}")
 
     controls = st.columns(2)
     sort_label = controls[0].selectbox("Sort by", list(INDUSTRY_SORTS), key="industry_sort")
@@ -596,14 +598,14 @@ def page_industries() -> None:
 # --- Market -----------------------------------------------------------------
 def page_market() -> None:
     history = breadth_frame()
-    heading("Market overview", "How many stocks are taking part. It describes the market up to the last close; it does not predict direction. " + CLOSE_ON)
-    cards = [ui.stat_card("Above the 30-week line", fmt_pct(BREADTH["pct_above_ma_30w"], 0, signed=False), note=f"{BREADTH['above_ma_30w']:,} stocks")]
+    heading("Market breadth", "How many stocks are taking part in the market's move. It describes the market up to the last close; it does not predict direction. " + CLOSE_ON)
+    cards = [ui.stat_card("% above 30-week MA", fmt_pct(BREADTH["pct_above_ma_30w"], 0, signed=False), note=f"{BREADTH['above_ma_30w']:,} stocks")]
     if BREADTH["has_ma_10w"]:
-        cards.append(ui.stat_card("Above the 10-week line", fmt_pct(BREADTH["pct_above_ma_10w"], 0, signed=False), note=f"{BREADTH['above_ma_10w']:,} stocks"))
+        cards.append(ui.stat_card("% above 10-week MA", fmt_pct(BREADTH["pct_above_ma_10w"], 0, signed=False), note=f"{BREADTH['above_ma_10w']:,} stocks"))
     cards += [
         ui.stat_card("Near a 52-week high", f"{BREADTH['near_52w_high']:,}", note="within 3% of it"),
-        ui.stat_card("Broke out today", f"{BREADTH['breakout']:,}", note="Stage 2, on heavy volume"),
-        ui.stat_card("Heavy selling", f"{BREADTH['distribution']:,}", note="up/down volume below 0.7"),
+        ui.stat_card("Breakouts today", f"{BREADTH['breakout']:,}", note="Stage 2, on heavy volume"),
+        ui.stat_card("Distribution", f"{BREADTH['distribution']:,}", note="heavy selling: up/down volume below 0.7"),
     ]
     write(ui.stat_row(cards))
     section("Stages")
@@ -613,12 +615,12 @@ def page_market() -> None:
     if history is None:
         missing("breadth")
         return
-    section("Taking part, and the index")
+    section("Market breadth and the Nifty 500")
     index = points(history, "Benchmark_Close")
     draw(
         [
-            {"data": points(history, "Pct_Above_MA_30W", 1), "name": "Above 30-week line", "color": charts.SERIES[0], "unit": "%", "digits": 0},
-            {"data": points(history, "Pct_Above_MA_10W", 1), "name": "Above 10-week line", "color": charts.SERIES[1], "unit": "%", "digits": 0},
+            {"data": points(history, "Pct_Above_MA_30W", 1), "name": "% above 30-week MA", "color": charts.SERIES[0], "unit": "%", "digits": 0},
+            {"data": points(history, "Pct_Above_MA_10W", 1), "name": "% above 10-week MA", "color": charts.SERIES[1], "unit": "%", "digits": 0},
             {"data": index, "name": "Nifty 500 (lower panel)", "color": charts.INK, "digits": 0, "pane": 1},
         ],
         "breadth", 440 if index else 320,
@@ -632,11 +634,11 @@ def page_market() -> None:
 # --- What changed -----------------------------------------------------------
 RS_GROUP = "Largest RS changes"
 CHANGE_NAMES = {
-    "Entered Stage 2 — Advancing": "Started advancing", "Left Stage 2 — Advancing": "Stopped advancing", "Entered Stage 4 — Declining": "Started declining",
-    "New breakout": "Broke out", "Newly confirmed breakout": "Breakout confirmed", "Left the buy range": "Left buy range",
-    "Reclaimed the 10-week line": "Back above 10-week line", "Lost the 10-week line": "Below 10-week line",
-    "Moved within 3% of the 52-week high": "Near 52-week high", "Newly extended beyond 20%": "Far above 30-week line",
-    "New distribution warning": "Heavy selling", "Distribution warning cleared": "Heavy selling ended", "Action changed": "Action label changed",
+    "Entered Stage 2 — Advancing": "Entered Stage 2", "Left Stage 2 — Advancing": "Left Stage 2", "Entered Stage 4 — Declining": "Entered Stage 4",
+    "New breakout": "Breakout", "Newly confirmed breakout": "Breakout confirmed", "Left the buy range": "Left buy range",
+    "Reclaimed the 10-week MA": "Back above 10-week MA", "Lost the 10-week MA": "Below 10-week MA",
+    "Moved within 3% of the 52-week high": "Near 52-week high", "Newly extended beyond 20%": "Extended",
+    "New distribution warning": "Distribution", "Distribution warning cleared": "Distribution ended", "Action changed": "Action label changed",
 }
 
 
@@ -697,7 +699,7 @@ def change_table(rows: pd.DataFrame, label: str) -> str:
     middle = [("Before", False), ("Now", False)] if before else [("Stage", False)]
     size = 1 + len(middle)
     hide = ((1,) if before else ()) + (size, size + 2, size + 3)
-    return ui.table([("Stock", False), *middle, ("1 day", True), ("RS", False), ("From 30-week line", True), ("Industry", False)], cells, label, hide=hide)
+    return ui.table([("Stock", False), *middle, ("1 day", True), ("RS", False), ("From 30-week MA", True), ("Industry", False)], cells, label, hide=hide)
 
 
 # --- Stock ------------------------------------------------------------------
@@ -729,8 +731,8 @@ def page_stock() -> None:
     write(ui.fact_grid([
         ("Stage", ui.stage_cell(row.get("Stage"))),
         ("Relative strength (1–99)", fmt_rs(row.get("RS_Score"))),
-        ("From 30-week line", f'<span class="warn">{fmt_pct(ext)}</span>' if ext > 20 else ui.signed(fmt_pct(ext), ext)),
-        ("Traded a day", fmt_inr(row.get("AvgValue20"))),
+        ("From 30-week MA", f'<span class="warn">{fmt_pct(ext)}</span>' if ext > 20 else ui.signed(fmt_pct(ext), ext)),
+        ("Avg daily turnover", fmt_inr(row.get("AvgValue20"))),
         *((f"{label} return", ui.signed(fmt_return(row.get(key)), row.get(key)))
           for label, key in (("3-month", "R3M"), ("6-month", "R6M"), ("9-month", "R9M"), ("1-year", "R12M"))),
         ("52-week high", fmt_price(row.get("High_52W"))),
@@ -805,37 +807,37 @@ def _all_numbers(row: pd.Series) -> str:
             ("RS line, 52-week high", fmt_number(row.get("RS_Line_High_52W"), 4), "Highest RS line in 52 calendar weeks."),
         ]),
         ui.evidence_card("Averages", [
-            ("30-week line", fmt_price(ma30), "Average close over 30 calendar weeks."),
-            ("Move back to the 30-week line", fmt_pct(back), "What the price would have to do to return there."),
-            ("30-week slope", fmt_pct(row.get("MA_30W_Slope_10S_Pct")), "Change in that line over 10 sessions."),
-            ("10-week line", fmt_price(row.get("MA_10W")), "Same method, shorter. Not used for the stage."),
-            ("50-session average", fmt_price(row.get("SMA_50")), "Average of the last 50 closes."),
-            ("Below the 50-session average", ui.state_pill(row.get("Below_50DMA"), "warn"), "Turns a BUY into a HOLD. Does not change the stage."),
+            ("30-week MA", fmt_price(ma30), "Average close over 30 calendar weeks."),
+            ("Move back to the 30-week MA", fmt_pct(back), "What the price would have to do to return there."),
+            ("30-week MA slope", fmt_pct(row.get("MA_30W_Slope_10S_Pct")), "Change in that average over 10 sessions."),
+            ("10-week MA", fmt_price(row.get("MA_10W")), "Same method, shorter. Not used for the stage."),
+            ("50-DMA", fmt_price(row.get("SMA_50")), "Average of the last 50 closes."),
+            ("Below 50-DMA", ui.state_pill(row.get("Below_50DMA"), "warn"), "Turns a BUY into a HOLD. Does not change the stage."),
         ]),
         ui.evidence_card("Volume", [
-            ("Volume ratio", fmt_ratio(row.get("Volume_Ratio")), "Last session against the average of the 50 before."),
-            ("Weekly volume ratio", fmt_ratio(row.get("Volume_Ratio_4W")), "Last five sessions against a usual week. Weinstein wants 2×."),
-            ("U/D ratio", fmt_ratio(row.get("U_D")), "Volume on rising days over volume on falling days, 50 sessions. Below 0.7 is heavy selling."),
-            ("Trades above ₹5 Cr a day", ui.state_pill(row.get("Liquid_UI_Filter"), "neutral"), "A filter only. It never changes a rank."),
+            ("Relative volume", fmt_ratio(row.get("Volume_Ratio")), "Last session against the average of the 50 before."),
+            ("Weekly relative volume", fmt_ratio(row.get("Volume_Ratio_4W")), "Last five sessions against a usual week. Weinstein wants 2×."),
+            ("Up/down volume", fmt_ratio(row.get("U_D")), "Volume on rising days over volume on falling days, 50 sessions. Below 0.7 is heavy selling."),
+            ("Avg daily turnover above ₹5 Cr", ui.state_pill(row.get("Liquid_UI_Filter"), "neutral"), "A filter only. It never changes a rank."),
         ]),
         ui.evidence_card("Breakout", [
-            ("Breakout", ui.state_pill(row.get("Breakout"), "good"), "Stage 2, close above the high of the 50 sessions before, volume above 1.5×."),
-            ("Confirmed", ui.state_pill(row.get("Breakout_Confirmed"), "good"), "The breakout, plus U/D above 1.3."),
-            ("In buy range", ui.state_pill(row.get("In_Buy_Range"), "good"), "Broke out in the last 10 sessions and is 0 to 5% past that level."),
-            ("Level it broke out of", fmt_price(row.get("Breakout_Pivot")), "Within the last 10 sessions."),
+            ("Breakout", ui.state_pill(row.get("Breakout"), "good"), "Stage 2, close above the pivot (the high of the 50 sessions before), relative volume above 1.5×."),
+            ("Confirmed", ui.state_pill(row.get("Breakout_Confirmed"), "good"), "The breakout, plus up/down volume above 1.3."),
+            ("In buy range", ui.state_pill(row.get("In_Buy_Range"), "good"), "Broke out in the last 10 sessions and is 0 to 5% past the pivot."),
+            ("Breakout pivot", fmt_price(row.get("Breakout_Pivot")), "The price it broke out from, within the last 10 sessions."),
             ("Within 3% of the 52-week high", ui.state_pill(row.get("Near_52W_High"), "good"), "Highest price in 52 calendar weeks."),
         ]),
     ]
     if SNAP.has("Contraction_Ratio", "Trend_Template_Score"):
         to_pivot = to_float(row.get("Pct_To_Pivot"))
-        cards.append(ui.evidence_card("Price pattern before a move", [
-            ("Range now", fmt_ratio(row.get("Contraction_Ratio")), "Recent swings against the start of the 50-session base. 0.60× or less is tight."),
-            ("Volume now", fmt_ratio(row.get("Volume_DryUp")), "Last 10 sessions against the 50 before. 0.80× or less is quiet."),
+        cards.append(ui.evidence_card("Volatility contraction pattern (VCP)", [
+            ("Contraction", fmt_ratio(row.get("Contraction_Ratio")), "Recent swings against the start of the 50-session base. 0.60× or less is tight."),
+            ("Volume dry-up", fmt_ratio(row.get("Volume_DryUp")), "Last 10 sessions against the 50 before. 0.80× or less is quiet."),
             ("Tighter steps", fmt_number(row.get("VCP_Contractions"), 0), "Out of 4."),
-            ("Tightening range", ui.state_pill(row.get("VCP_Setup"), "good"), "All of the above together. Not a decision rule."),
-            ("Next breakout level", fmt_price(row.get("VCP_Pivot")), "Highest high of the 50 sessions before the last."),
-            ("Distance to it", "Through it" if to_pivot < 0 else fmt_pct(to_pivot), "How far the price has to rise."),
-            ("Daily range (ATR)", fmt_pct(row.get("ATR_Pct"), signed=False), "Usual daily move, 14 sessions."),
+            ("VCP", ui.state_pill(row.get("VCP_Setup"), "good"), "All of the above together. Not a decision rule."),
+            ("Pivot", fmt_price(row.get("VCP_Pivot")), "Highest high of the 50 sessions before the last."),
+            ("To pivot", "Above it" if to_pivot < 0 else fmt_pct(to_pivot), "How far the price has to rise."),
+            ("ATR (14-day)", fmt_pct(row.get("ATR_Pct"), signed=False), "Average true range: the usual daily move, as a % of the price."),
             ("Stage 1 readiness", "Stage 1 only" if math.isnan(readiness) else f"{int(readiness)} of 5", "Even 5 of 5 keeps the Stage 1 label."),
         ]))
     if health:
@@ -845,7 +847,7 @@ def _all_numbers(row: pd.Series) -> str:
 
 
 def _stock_chart(symbol: str) -> None:
-    """Price with the locked 10- and 30-week lines, drawn from the price panel.
+    """Price with the locked 10- and 30-week MAs, drawn from the price panel.
 
     The averages are recomputed here from the published closes using the same
     locked functions the audit used, so a drawn line can never drift from the
@@ -861,8 +863,8 @@ def _stock_chart(symbol: str) -> None:
     write('<div style="height:10px"></div>')
     draw([
         {"data": points(frame, "Close"), "name": "Close", "color": charts.INK, "unit": "₹"},
-        {"data": points(frame, "MA_10W"), "name": "10-week line", "color": charts.SERIES[1], "unit": "₹"},
-        {"data": points(frame, "MA_30W"), "name": "30-week line", "color": charts.SERIES[0], "unit": "₹"},
+        {"data": points(frame, "MA_10W"), "name": "10-week MA", "color": charts.SERIES[1], "unit": "₹"},
+        {"data": points(frame, "MA_30W"), "name": "30-week MA", "color": charts.SERIES[0], "unit": "₹"},
     ], "price", 400)
 
 
@@ -870,9 +872,9 @@ def _stock_chart(symbol: str) -> None:
 SETUP_SORTS = {
     "RS (high to low)": ("RS_Score", False),
     "Most conditions met": ("Setup_Evidence", False),
-    "Closest to breakout": ("Pct_To_Pivot", True),
-    "Tightest range": ("Contraction_Ratio", True),
-    "Quietest volume": ("Volume_DryUp", True),
+    "Closest to pivot": ("Pct_To_Pivot", True),
+    "Tightest contraction": ("Contraction_Ratio", True),
+    "Strongest volume dry-up": ("Volume_DryUp", True),
 }
 #: Name -> (columns, explanation, filter). The first four are the published conditions.
 SETUPS = {
@@ -882,30 +884,30 @@ SETUPS = {
         "Three of the eight limits are provisional: they come from another market and are untested on NSE history.",
         lambda f: f[flag(f, "Trend_Template_Pass")],
     ),
-    "RS leading price": (
+    "RS line new high before price": (
         ui.SETUP_COLUMNS,
-        "Strength against the Nifty 500 is at a 52-week high while the price is still at least 5% below its own. O'Neil's early sign.",
+        "The RS line (price against the Nifty 500) is at a 52-week high while the price is still at least 5% below its own. O'Neil's early sign.",
         lambda f: f[flag(f, "RS_Line_NH_Before_Price")],
     ),
-    "Contracting base": (
+    "VCP": (
         ui.SETUP_COLUMNS,
-        "Stage 2 stocks whose price swings have shrunk to 0.60× or less and whose volume has dried to 0.80× or less. Minervini's pattern, our detector.",
+        "Volatility contraction pattern: Stage 2 stocks whose price swings have shrunk to 0.60× or less and whose volume has dried to 0.80× or less. Minervini's pattern, our detector.",
         lambda f: f[flag(f, "VCP_Setup")],
     ),
     "Stage 1 ready": (
         ui.READY_COLUMNS,
-        "Stocks that stopped falling and meet 4 or 5 of five conditions: 30-week line no longer falling, RS 50 or more, tighter range, "
-        "quieter volume, price above the 10-week line.",
+        "Stocks that stopped falling and meet 4 or 5 of five conditions: 30-week MA no longer falling, RS 50 or more, tighter range, "
+        "quieter volume, price above the 10-week MA.",
         lambda f: f[pd.to_numeric(f["Stage1_Readiness"], errors="coerce") >= 4],
     ),
     "Next in line": (
         ui.NEXT_COLUMNS,
         "Strong stocks in a rising trend that sit just behind the leaders a momentum portfolio usually holds, so they may be early. "
-        "As a tested portfolio on the Nifty 500 it made 21.9% a year from 2010 to 2026 before tax, against 10.9% for all "
-        "members held equally. At its worst it fell 36%, and it lost 17% in 2025. The rule was found by searching, so expect less.",
+        "In a backtest on the Nifty 500 from 2010 to 2026 its CAGR was 21.9% before tax, against 10.9% for the equal-weight "
+        "universe. Its max drawdown was 36%, and it lost 17% in 2025. The rule was found by searching, so expect less.",
         lambda f: f,
     ),
-    "Stacked (2+)": (
+    "Multiple setups (2+)": (
         ui.STACKED_COLUMNS,
         "Stocks that meet two or more of the first four conditions at once.",
         lambda f: f[f["Setup_Evidence"] >= 2],
@@ -917,11 +919,11 @@ SETUPS = {
 #: What stocks on each list did over the next 63 sessions, Nifty 500 members 2010-2026 (docs/research/SETUP_TEST_RESULTS_2026-12-27.md).
 EXPECT = {
     "Trend template": ("Usually up", "57 of 100 rose over the next three months, by about 6% on average. When these turn they fall fast: one in ten lost 18% or more."),
-    "RS leading price": ("Usually up, but not proven", "59 of 100 rose over the next three months, by about 6% on average. From 1999 to 2009 they did no better than the average stock."),
-    "Contracting base": ("Slightly more often up", "55 of 100 rose over the next three months, by about 5% on average, the same as other Stage 2 stocks. The tight range does not say which way it breaks."),
+    "RS line new high before price": ("Usually up, but not proven", "59 of 100 rose over the next three months, by about 6% on average. The first one to two months usually bring nothing special; the gain has tended to come over six to twelve. From 1999 to 2009 the list did no better than the average stock."),
+    "VCP": ("Slightly more often up", "55 of 100 rose over the next three months, by about 5% on average, the same as other Stage 2 stocks. The pattern does not say which way it breaks."),
     "Stage 1 ready": ("Mostly sideways", "50 of 100 rose over the next three months, by about 2% on average, less than the average stock. Watch these, do not buy early."),
-    "Next in line": ("Usually up", "56 of 100 rose over the next three months, by about 5% on average. It was ahead of the average stock in every period we tested."),
-    "Stacked (2+)": ("Usually up", "56 of 100 rose over the next three months, by about 5% on average, no more than the Trend template alone."),
+    "Next in line": ("Usually up", "56 of 100 rose over the next three months, by about 5% on average. It beat the average stock in every period we tested."),
+    "Multiple setups (2+)": ("Usually up", "56 of 100 rose over the next three months, by about 5% on average, no more than the Trend template alone."),
 }
 AVERAGE_STOCK = "For comparison, 53 of 100 stocks rose over any three months, by about 3% on average. Past figures, before costs."
 
@@ -936,7 +938,7 @@ def page_setups() -> None:
         row = st.columns([3, 3, 3], vertical_alignment="bottom")
     sort_label = row[0].selectbox("Sort by", list(SETUP_SORTS), key="setups_sort")
     industry = row[1].selectbox("Industry", ["All"] + INDUSTRIES, key="setups_industry")
-    liquid_only = row[2].toggle("Only stocks trading above ₹5 Cr a day", value=True, key="setups_liquid", help="Average of the last 20 sessions.")
+    liquid_only = row[2].toggle("Avg daily turnover above ₹5 Cr", value=True, key="setups_liquid", help="Average traded value of the last 20 sessions.")
 
     view = DATA.copy()
     ready = pd.to_numeric(view.get("Stage1_Readiness", pd.Series(np.nan, index=view.index)), errors="coerce") >= 4
@@ -952,7 +954,7 @@ def page_setups() -> None:
 
     column, ascending = SETUP_SORTS[sort_label]
     if in_line and sort_label == next(iter(SETUP_SORTS)):
-        sort_label, column, ascending = "RS place", "RS_Place", True
+        sort_label, column, ascending = "RS rank", "RS_Place", True
     # Ties are common in a count, so the stronger stock comes first within one.
     view = view.sort_values([column, "RS_Score"], ascending=[ascending, False], na_position="last")
 
@@ -984,7 +986,7 @@ def percent(value: float) -> str:
 
 
 def page_live_test() -> None:
-    heading("Live test", "Six stock lists fixed on 28 Dec 2026 and followed on paper for a year, to see whether good past results were skill or luck.")
+    heading("Live test", "Six stock lists fixed on 28 Dec 2026 and followed on paper for a year, to see whether good backtests were skill or luck.")
     picks, track, grown = live_test.load()
     started = track is not None and not track.empty
     if started:
@@ -995,19 +997,19 @@ def page_live_test() -> None:
     else:
         now = track.iloc[-1]
         write(ui.table(
-            [("List", False), ("Result", True), ("Beats random lists", True)],
-            [[f'<span class="ws-stage">{ui.dot(colours[k])}<b>{k}</b> {ui.esc(name)}</span>', percent(now[k] - 100), f'{now[k + "_rank"]:.0f} of 100']
+            [("List", False), ("Since inception", True), ("Beats random portfolios", True)],
+            [[f'<span class="ws-stage" style="white-space:normal">{ui.dot(colours[k])}<b>{k}</b> {ui.esc(name)}</span>', percent(now[k] - 100), f'{now[k + "_rank"]:.0f} of 100']
              for k, (name, _) in live_test.RULES.items()]
-            + [["All 1,042 eligible stocks held equally", percent(now["universe"] - 100), ""],
-               ["Nifty 500, without dividends", percent(now["nifty500"] - 100), ""]],
-            "Live test results",
+            + [["Equal-weight universe (1,042 eligible stocks)", percent(now["universe"] - 100), ""],
+               ["Nifty 500 (price return)", percent(now["nifty500"] - 100), ""]],
+            "Live test results", help=("", "Return from the close on 28 Dec 2026", "How many of 100 portfolios of the same size, picked at random, it beats"),
         ))
-        note(f'<div style="margin-top:10px">As of {fmt_date(track.index[-1])}, day {len(track) - 1}. The middle 90 of 100 random 20-stock lists: '
+        note(f'<div style="margin-top:10px">As of {fmt_date(track.index[-1])}, day {len(track) - 1}. The middle 90 of 100 random 20-stock portfolios: '
              f'{now["random_5"] - 100:+.1f}% to {now["random_95"] - 100:+.1f}%. Lists are after buying and selling costs, so they start slightly below zero.</div>')
         if len(track) > 1:
-            section("Value of ₹100", "Full track record", ui.query_href(view="Track record", list="S1"))
+            section("Growth of ₹100", "Full track record", ui.query_href(view="Track record", list="S1"))
             draw([{"data": points(track, k), "name": k, "color": c} for k, c in colours.items()]
-                 + [{"data": points(track, "universe"), "name": "All stocks", "color": charts.INK, "dashed": True}], "livetest", 340)
+                 + [{"data": points(track, "universe"), "name": "Equal-weight universe", "color": charts.INK, "dashed": True}], "livetest", 340)
     section("The lists")
     for key, (name, rule) in live_test.RULES.items():
         rows = picks[picks["strategy"] == key]["symbol"]
@@ -1015,14 +1017,14 @@ def page_live_test() -> None:
         with st.expander(f"{key} · {name} · {len(items)} stocks"):
             note(f'<div style="margin-bottom:8px">{ui.esc(rule)}</div>')
             write(ui.pill_row(items))
-    note("S1 to S5 are the best of 3,886 rules tried, so some of their past record is certainly luck. S6 comes from a published paper. Each list is bought "
+    note("S1 to S5 are the best of 3,886 rules tried, so some of their backtested return is certainly luck. S6 comes from a published paper. Each list is bought "
          "equally at the 28 Dec 2026 close and held unchanged to 31 Dec 2027. The lists share several stocks, so they will move together. Beating 95 of 100 random "
-         "lists at the end would be encouraging, not proof: with six rules, one can get there by luck about one time in four.")
+         "portfolios at the end would be encouraging, not proof: with six rules, one can get there by luck about one time in four.")
 
 
 # --- Track record -----------------------------------------------------------
-ALL, N500, TRI = "All stocks equally", "Nifty 500", "Nifty 500 TRI"
-OTHER = {ALL: "all stocks held equally", N500: "the Nifty 500 without dividends", TRI: "the Nifty 500 TRI"}
+ALL, N500, TRI = "Equal-weight universe", "Nifty 500", "Nifty 500 TRI"
+OTHER = {ALL: "the equal-weight universe", N500: "the Nifty 500 (price return)", TRI: "the Nifty 500 TRI"}
 LIVE, PAST = "live", "past"
 SINCE = "28 Dec 2026"
 
@@ -1035,7 +1037,7 @@ def book_title(book: str) -> str:
 
 
 def how_chosen(book: str) -> str:
-    """Why the past flatters this portfolio. Never leave it out beside a figure from the past test."""
+    """Why the backtest flatters this portfolio. Never leave it out beside a figure from it."""
     if book == "S6":
         return "The idea comes from a published paper, but we chose it after seeing these years, so expect less from it."
     if book in live_test.RULES:
@@ -1044,7 +1046,7 @@ def how_chosen(book: str) -> str:
 
 
 def records() -> dict[str, tuple[pd.DataFrame, pd.DataFrame]]:
-    """For the live record and the past test: (Surge, the lists) as daily values of 100, with the same line names everywhere."""
+    """For the live record and the backtest: (Surge, the lists) as daily values of 100, with the same line names everywhere."""
     names = {"monthly": MAIN} | {column: k for k, (column, _, _) in VARIANTS.items()} | {"all": ALL, "universe": ALL, "nifty500": N500}
     data, lists = climb.load(), live_test.load()[1]
     mine = pd.DataFrame() if data["track"] is None else data["track"].rename(columns=names)
@@ -1055,7 +1057,7 @@ def records() -> dict[str, tuple[pd.DataFrame, pd.DataFrame]]:
     return {LIVE: (mine, lists), PAST: (past, past_lists)}
 
 
-def points_ahead(value: float) -> str:
+def excess(value: float) -> str:
     return ui.signed(f"{value:+.1f}", value)
 
 
@@ -1066,38 +1068,41 @@ def period_name(day: pd.Timestamp, frequency: str, last: pd.Timestamp) -> str:
         "Daily": fmt_date(day), "Weekly": f"Week to {fmt_date(day)}", "Monthly": f"{day:%b %Y}", "Quarterly": f"{period.start_time:%b}–{period.end_time:%b %Y}",
         "Yearly": f"{day:%Y}", "Financial year": f"FY {period.start_time:%Y}-{period.end_time:%y}",
     }[frequency]
-    return name + (", so far" if open_ else "")
+    return name + (", to date" if open_ else "")
 
 
 def standings(mine: pd.DataFrame, lists: pd.DataFrame, kind: str) -> None:
     """Every portfolio on one table from the same first day, each against all the stocks it could have picked."""
-    a_year, whole = "A year, since the start", "Since the start"
+    whole, grown = "Since inception", "Return from the close on " + (SINCE if kind == LIVE else fmt_date(mine.index[0] if len(mine) else lists.index[0]))
+    fall_is = "The deepest fall from a peak to a later low"
     if kind == LIVE:
-        looks, base = ("1 day", "1 week", "Month so far", "3 months", whole), whole
-        columns = [("1 day", True), ("1 week", True), ("This month", True), ("3 months", True), (f"Since {SINCE}", True), ("Lead", True)]
-        hidden, lead_is = (2, 3, 4, 7), "Points ahead of all the stocks it could have picked, held equally"
+        looks, base = ("1 day", "1 week", "MTD", "3 months", whole), whole
+        columns = [("1 day", True), ("1 week", True), ("MTD", True), ("3 months", True), (whole, True), ("Excess return (pp)", True)]
+        hidden = (2, 3, 4, 7)
+        help = ("", "", "", "Month to date", "", grown, "Return minus that of its equal-weight universe, in percentage points (pp)", fall_is)
     else:
-        looks, base = (whole, a_year), a_year
-        columns = [(f"Since {fmt_date(mine.index[0] if len(mine) else lists.index[0])}", True), ("A year", True), ("Lead a year", True)]
-        hidden, lead_is = (1,), "Points a year ahead of all the stocks it could have picked, held equally"
+        looks, base = (whole, "CAGR"), "CAGR"
+        columns = [(whole, True), ("CAGR", True), ("Excess return (pp a year)", True)]
+        hidden = (1,)
+        help = ("", grown, "Compound annual growth rate: the steady yearly return that gives the same result", "CAGR minus that of its equal-weight universe, in percentage points (pp)", fall_is)
 
     def line(frame: pd.DataFrame, column: str, name: str, against: str | None = None) -> list[str]:
         got = record.summary(frame)
-        lead = points_ahead(got[base][column] - got[base][against]) if against else ""
-        return [name, *(percent(got[k][column]) if k in got else theme.DASH for k in looks), lead, f"{record.worst_fall(frame[column])['fall']:.1f}%"]
+        over = excess(got[base][column] - got[base][against]) if against else ""
+        return [name, *(percent(got[k][column]) if k in got else theme.DASH for k in looks), over, f"{record.worst_fall(frame[column])['fall']:.1f}%"]
 
     def portfolios(frame: pd.DataFrame, keys) -> list[list[str]]:
         link = lambda k: ui.query_href(view="Track record", list=k, record=kind)  # noqa: E731
         return [line(frame, k, f'<a target="_self" href="{link(k)}"><b>{ui.esc(book_title(k))}</b></a>' + (f" {ui.tag('Main')}" if k == MAIN else ""), ALL)
                 for k in keys] if len(frame) > 1 else []
 
-    sizes = (" 750", " 1,042") if kind == LIVE else ("", "")          # in the past the number changed from year to year
-    held = [line(frame, ALL, name) for frame, name in ((mine, f"All{sizes[0]} stocks Surge picks from"), (lists, f"All{sizes[1]} stocks S1 to S6 pick from")) if len(frame) > 1]
+    sizes = (" (750 stocks)", " (1,042 stocks)") if kind == LIVE else ("", "")          # in the past the number changed from year to year
+    held = [line(frame, ALL, name) for frame, name in ((mine, f"{ALL}, Surge{sizes[0]}"), (lists, f"{ALL}, S1 to S6{sizes[1]}")) if len(frame) > 1]
     if len(mine) > 1:                                     # one day short of the portfolios would compare different days
-        held.append(line(mine, TRI, "Nifty 500 TRI, with dividends") if mine[TRI].notna().all() else line(mine, N500, "Nifty 500, without dividends"))
+        held.append(line(mine, TRI, "Nifty 500 TRI (total return)") if mine[TRI].notna().all() else line(mine, N500, "Nifty 500 (price return)"))
     rows = [*portfolios(mine, [MAIN]), "Experiments, for comparison only", *portfolios(mine, VARIANTS), *portfolios(lists, live_test.RULES),
-            "No picking: all stocks held equally, or the index", *held]
-    write(ui.table([("Portfolio", False), *columns, ("Largest fall", True)], rows, "All paper portfolios", hide=hidden, help=("",) * len(columns) + (lead_is,)))
+            "Benchmarks", *held]
+    write(ui.table([("Portfolio", False), *columns, ("Max drawdown", True)], rows, "All paper portfolios", hide=hidden, help=help))
 
 
 def page_track_record() -> None:
@@ -1109,102 +1114,105 @@ def page_track_record() -> None:
     state.setdefault("record_kind", usual)
     write('<div style="height:8px"></div>')
     span = next((f", {t.index[0]:%b %Y} to {t.index[-1]:%b %Y}" for t in kept[PAST] if len(t)), "")
-    kind = st.segmented_control("Record", [LIVE, PAST], key="record_kind", format_func=lambda k: f"Live, since {SINCE}" if k == LIVE else f"Past test{span}") or usual
+    kind = st.segmented_control("Record", [LIVE, PAST], key="record_kind", format_func=lambda k: f"Live, since {SINCE}" if k == LIVE else f"Backtest{span}") or usual
     mine, lists = kept[kind]
     if len(mine) > 1 or len(lists) > 1:
         standings(mine, lists, kind)
         if kind == PAST:
             begins = "" if started else f" The live record starts at the close on {SINCE}."
-            note('<div style="margin-top:10px"><b>Old prices, not a record.</b> Every rule here was chosen after seeing these years, so expect less from all of them. '
+            note('<div style="margin-top:10px"><b>A backtest on past prices, not a live record.</b> Every rule here was chosen after seeing these years, so expect less from all of them. '
                  "S1 to S5 are flattered most: they are the best of 3,886 rules tried. S6 comes from a published paper." + begins + "</div>")
-            note("Surge is reviewed once a month, S1 to S6 only once a year. S1 to S6 also pay more to trade: 0.22% to 0.87% each way, by company size, against 0.15% for Surge.")
+            note("Surge is rebalanced once a month, S1 to S6 only once a year. S1 to S6 also pay more to trade: 0.22% to 0.87% each way, by company size, against 0.15% for Surge. "
+                 "Every excess return in this table is against the equal-weight universe: all the stocks a portfolio could have picked, in equal amounts.")
 
     write('<div style="height:18px"></div>')
     state.setdefault("record_book", MAIN)
-    left, right = st.columns([5, 2], vertical_alignment="bottom")
-    book = left.segmented_control("Portfolio", list(BOOKS), key="record_book", format_func=lambda k: f"{k} · main" if k == MAIN else k) or MAIN
-    against = right.selectbox("Compare with", [TRI, ALL, N500], key="record_against", help="TRI is the index with dividends put back in.")
+    left, right = st.columns([9, 2], vertical_alignment="bottom")
+    book = left.segmented_control("Portfolio", list(BOOKS), key="record_book", format_func=lambda k: f"{k} · main" if k == MAIN else SHORT.get(k, k)) or MAIN
+    against = right.selectbox("Benchmark", [TRI, ALL, N500], key="record_against", help="TRI is the Total Return Index: dividends are reinvested. “Nifty 500” is the price return index, "
+                              "without dividends. The equal-weight universe is all the stocks the portfolio could have picked, in equal amounts.")
     track, past = (lists if book in live_test.RULES else mine), kept[PAST][book in live_test.RULES]
     if len(track) < 2:
         write(ui.missing_notice(f"{book_title(book)}: nothing recorded yet", f"The live record starts at the close on {SINCE}. Each day's value is then saved overnight and never changed. "
-                                "Until then, choose the past test above.") if kind == LIVE else ui.missing_notice(f"{book_title(book)}: no past test", "Its file is missing."))
+                                "Until then, choose the backtest above.") if kind == LIVE else ui.missing_notice(f"{book_title(book)}: no backtest", "Its file is missing."))
         return
     track = track[[book, ALL, N500, TRI]]
     if against == TRI:
         track = track.dropna(subset=[TRI])
         if len(track) < 2:
-            write(ui.missing_notice("The Nifty 500 TRI is not published yet for these days", "Choose another comparison, or look again tomorrow."))
+            write(ui.missing_notice("The Nifty 500 TRI is not published yet for these days", "Choose another benchmark, or look again tomorrow."))
             return
     _record_detail(track, book, against, kind, None if past.empty else past)
 
 
 def _record_detail(track: pd.DataFrame, book: str, against: str, kind: str, past: pd.DataFrame | None) -> None:
     got, last, total = record.summary(track), track.index[-1], track.iloc[-1] - 100
-    lead, days = total[book] - total[against], len(track) - 1
+    days = len(track) - 1
     since = SINCE if kind == LIVE else fmt_date(track.index[0])
-    name, other = book_title(book), OTHER[against]
-    section(f"{name}: {total[book]:+.1f}% since {since}")
+    name, short, other = book_title(book), SHORT.get(book, book), OTHER[against]
+    section(f"{name}: {total[book]:+.1f}% since {since}", "What the terms mean", "?view=Methodology")
     role = "The main portfolio." if book == MAIN else "An experiment, for comparison only."
     if book in VARIANTS:
         note(VARIANTS[book][2])
-    note(f"<b>{role}</b> {abs(lead):.1f} points {'ahead of' if lead >= 0 else 'behind'} {other}, after costs, before tax. Up to {fmt_date(last)}, {days:,} session{'s' if days != 1 else ''}."
-         + (f" <b>This is a test on old prices, not a record.</b> {how_chosen(book)}" if kind == PAST else "")
-         + (" The TRI counts dividends and the portfolio's figures leave out ordinary ones, so this comparison is a little hard on the portfolio." if against == TRI else ""))
+    note(f"<b>{role}</b> Excess return {total[book] - total[against]:+.1f} percentage points against {other}, after costs, before tax. Up to {fmt_date(last)}, {days:,} session{'s' if days != 1 else ''}."
+         + (f" <b>This is a backtest on past prices, not a live record.</b> {how_chosen(book)}" if kind == PAST else "")
+         + (" The TRI counts dividends and the portfolio's figures leave out ordinary ones, so this benchmark is a little hard on the portfolio." if against == TRI else ""))
     fall, their_fall = record.worst_fall(track[book]), record.worst_fall(track[against])
     months = record.by_period(track, "Monthly")
-    yearly = got.get("A year, since the start")
+    yearly = got.get("CAGR")
     write(ui.stat_row([
-        ui.stat_card("₹100 is now", f"₹{track[book].iloc[-1]:,.1f}", note=f"{other}: ₹{track[against].iloc[-1]:,.1f}"),
-        ui.stat_card("A year", f"{yearly[book]:+.1f}%", note=f"{other}: {yearly[against]:+.1f}%") if yearly is not None
-        else ui.stat_card("Latest day", f"{got['1 day'][book]:+.1f}%", note=f"{other}: {got['1 day'][against]:+.1f}%", tone="up" if got["1 day"][book] > 0 else "down"),
-        ui.stat_card("Months ahead", f"{int((months[book] > months[against]).sum())} of {len(months)}", note=f"of {other}"),
-        ui.stat_card("Largest fall", f"{fall['fall']:.1f}%", note=f"{other}: {their_fall['fall']:.1f}%"),
-        ui.stat_card("Below its peak now", f"{fall['now']:.1f}%", note=f"peak {fmt_date(track[book].idxmax())}"),
+        ui.stat_card("Growth of ₹100", f"₹{track[book].iloc[-1]:,.1f}", note=f"{other}: ₹{track[against].iloc[-1]:,.1f}"),
+        ui.stat_card("CAGR", f"{yearly[book]:+.1f}%", note=f"{other}: {yearly[against]:+.1f}%") if yearly is not None
+        else ui.stat_card("1-day return", f"{got['1 day'][book]:+.1f}%", note=f"{other}: {got['1 day'][against]:+.1f}%", tone="up" if got["1 day"][book] > 0 else "down"),
+        ui.stat_card("Months beating benchmark", f"{int((months[book] > months[against]).sum())} of {len(months)}", note=f"against {other}"),
+        ui.stat_card("Max drawdown", f"{fall['fall']:.1f}%", note=f"{other}: {their_fall['fall']:.1f}%"),
+        ui.stat_card("Current drawdown", f"{fall['now']:.1f}%", note=f"peak {fmt_date(track[book].idxmax())}"),
     ]))
 
     colours = {book: charts.SERIES[0], against: charts.INK}
     down = pd.DataFrame({k: record.falls(track[k]) for k in colours})
-    section("Growth of ₹100, and falls from the peak")
-    draw([{"data": points(track, k), "name": k, "color": c, "unit": "₹", "digits": 1, "dashed": k == against} for k, c in colours.items()]
-         + [{"data": points(down, k), "name": f"{k}, below peak", "color": c, "unit": "%", "digits": 1, "dashed": k == against, "pane": 1} for k, c in colours.items()], "record", 440)
+    section("Growth of ₹100 and drawdown")
+    draw([{"data": points(track, k), "name": SHORT.get(k, k), "color": c, "unit": "₹", "digits": 1, "dashed": k == against} for k, c in colours.items()]
+         + [{"data": points(down, k), "name": f"{SHORT.get(k, k)}, drawdown", "color": c, "unit": "%", "digits": 1, "dashed": k == against, "pane": 1} for k, c in colours.items()], "record", 440)
     if fall["fall"] < 0:
-        back = f"and was made good by {fmt_date(fall['back'])}" if fall["back"] is not None else "and has not been made good yet"
-        note(f"The largest fall ran from {fmt_date(fall['peak'])} to {fmt_date(fall['low'])}, {back}.")
+        back = f"and was recovered by {fmt_date(fall['back'])}" if fall["back"] is not None else "and has not been recovered yet"
+        note(f"The max drawdown, the deepest fall from a peak, ran from {fmt_date(fall['peak'])} to {fmt_date(fall['low'])} {back}.")
 
-    section("By period")
-    write(ui.table([("Period", False), (book, True), (against, True), ("Lead, points", True)],
-                   [[ui.esc(k), percent(v[book]), percent(v[against]), points_ahead(v[book] - v[against])] for k, v in got.items()], "Returns by period"))
+    section("Trailing returns")
+    full = {"MTD": "Month to date (MTD)", "YTD": "Year to date (YTD)", "CAGR": "CAGR since inception"}
+    write(ui.table([("Period", False), (short, True), (against, True), ("Excess return (pp)", True)],
+                   [[ui.esc(full.get(k, k)), percent(v[book]), percent(v[against]), excess(v[book] - v[against])] for k, v in got.items()], "Trailing returns"))
 
-    section("Return record")
+    section("Returns by period")
     default = "Monthly" if len(months) > 3 else "Daily"
     frequency = st.segmented_control("Show each", list(record.FREQUENCIES), default=default, key="record_frequency") or default
     table = record.by_period(track, frequency)
-    ahead = table[book] - table[against]
-    bars = [{"time": f"{d:%Y-%m-%d}", "value": round(float(v), 2), "color": theme.STAGE_COLORS["Stage 2" if v >= 0 else "Stage 4"]} for d, v in ahead.tail(260).items()]
-    draw([{"data": bars, "name": f"Lead over {other}, points", "color": charts.INK, "bars": True, "digits": 1}], "leads", 220)
+    over = table[book] - table[against]
+    bars = [{"time": f"{d:%Y-%m-%d}", "value": round(float(v), 2), "color": theme.STAGE_COLORS["Stage 2" if v >= 0 else "Stage 4"]} for d, v in over.tail(260).items()]
+    draw([{"data": bars, "name": f"Excess return against {other}, percentage points", "color": charts.INK, "bars": True, "digits": 1}], "excess", 220)
     value = track[book].reindex(table.index)
     shown = table.iloc[::-1]
-    write(ui.table([("Period", False), (book, True), (against, True), ("Lead, points", True), ("Value of ₹100", True)],
-                   [[period_name(d, frequency, last), percent(r[book]), percent(r[against]), points_ahead(r[book] - r[against]), f"{value[d]:,.1f}"] for d, r in shown.head(24).iterrows()],
+    write(ui.table([("Period", False), (short, True), (against, True), ("Excess return (pp)", True), ("Growth of ₹100", True)],
+                   [[period_name(d, frequency, last), percent(r[book]), percent(r[against]), excess(r[book] - r[against]), f"{value[d]:,.1f}"] for d, r in shown.head(24).iterrows()],
                    f"{frequency} returns", hide=(4,)))
     if len(shown) > 24:
         note(f"The latest 24 of {len(shown):,}. The file has them all.")
-    out = table[[book, against]].assign(Lead=ahead, Value=value).round(3)
+    out = table[[book, against]].assign(**{"Excess return (pp)": over, "Growth of 100": value}).rename(columns={book: short}).round(3)
     write('<div style="height:10px"></div>')
-    slug = f"{book}-{kind}".lower().replace(" ", "-")
+    slug = f"{short}-{'backtest' if kind == PAST else kind}".lower().replace(" ", "-")
     first, second, _ = st.columns([2, 2, 3])
     first.download_button("Download these returns (CSV)", out.to_csv().encode(), file_name=f"{slug}-{frequency.lower().replace(' ', '-')}.csv", mime="text/csv", key="record_csv")
-    second.download_button("Download daily values (CSV)", track.round(4).to_csv(index_label="date").encode(), file_name=f"{slug}-values.csv", mime="text/csv", key="record_values")
+    second.download_button("Download daily values (CSV)", track.rename(columns={book: short}).round(4).to_csv(index_label="date").encode(), file_name=f"{slug}-values.csv", mime="text/csv", key="record_values")
 
-    section("Calendar")
-    view = st.segmented_control("Show", ["Portfolio", "Comparison", "Lead"], default="Portfolio", key="record_calendar") or "Portfolio"
+    section("Monthly and calendar-year returns")
+    view = st.segmented_control("Show", ["Portfolio", "Benchmark", "Excess return"], default="Portfolio", key="record_calendar") or "Portfolio"
     grids = {k: record.calendar(track, k) for k in (book, against)}
-    write(ui.calendar_table({"Portfolio": grids[book], "Comparison": grids[against], "Lead": grids[book] - grids[against]}[view], f"Calendar returns, {view.lower()}"))
+    write(ui.calendar_table({"Portfolio": grids[book], "Benchmark": grids[against], "Excess return": grids[book] - grids[against]}[view], f"Monthly and calendar-year returns, {view.lower()}"))
 
     _record_risk(track, book, against, other, kind, past)
     if kind == PAST:
-        section("How the test was made")
-        again = {MAIN: "reviewed once a month", "Surge weekly": "changed every week", "Half cash": "checked every week"}.get(book, "picked again once a year, with no changes in between")
+        section("Backtest methodology")
+        again = {MAIN: "rebalanced once a month", "Surge weekly": "rebalanced once a week", "Half cash": "checked every week"}.get(book, "rebalanced once a year, with no changes in between")
         cost = "0.22% to 0.87% of each trade, by company size" if book in live_test.RULES else "0.15% of each trade"
         note(f"Every portfolio starts with ₹100 at the close on {since} and buys at the next session's close. This one is then {again}. It pays {cost}, both when buying "
              "and when selling. Ordinary dividends are left out everywhere except in the Nifty 500 TRI. The test is never joined to the live record.")
@@ -1217,47 +1225,49 @@ def _record_detail(track: pd.DataFrame, book: str, against: str, kind: str, past
 
 
 def _record_risk(track: pd.DataFrame, book: str, against: str, other: str, kind: str, past: pd.DataFrame | None) -> None:
-    section("Skill or luck?")
+    section("Statistical significance: skill or luck?")
     check, days = record.lead_check(track, book, against), len(track) - 1
     if check["months"] < 12:
         text = f"Too early to say: {check['months']} month{'s' if check['months'] != 1 else ''} recorded, and fewer than 12 tell you almost nothing."
         before = record.lead_check(past, book, against) if past is not None and book in past else {}
         if before.get("needed", math.nan) == before.get("needed"):
-            text += (f" Even if it keeps the lead it had in the past test, it would take about {before['needed']} months of live results "
+            text += (f" Even if it keeps the excess return it had in the backtest, it would take about {before['needed']} months of live results "
                      "before luck became an unlikely explanation.")
     else:
-        text = (f"Over {check['months']} months the lead averaged {check['average']:+.1f} points a month. "
-                + ("A lead this steady would rarely come from luck alone" if check["t"] >= 2 else "A lead this uneven can still come from luck")
-                + f" (it is {check['t']:.1f} times its margin of error; 2 is the usual bar)."
-                + (" But it was chosen after seeing these years, so the test flatters it. Only the live record can settle it." if kind == PAST else ""))
+        text = (f"Over {check['months']} months the excess return averaged {check['average']:+.1f} percentage points a month. "
+                + ("One this steady would rarely come from luck alone" if check["t"] >= 2 else "One this uneven can still come from luck")
+                + f" (t-statistic {check['t']:.1f}; 2 or more is the usual bar)."
+                + (" But it was chosen after seeing these years, so the backtest flatters it. Only the live record can settle it." if kind == PAST else ""))
     note(text)
     if kind == LIVE and past is not None and book in past:
         band = record.usual_range(past[book], days)
         if band:
             now = track[book].iloc[-1] - 100
             place = "inside" if band[0] <= now <= band[2] else "below" if now < band[0] else "above"
-            note(f"<b>On course?</b> After {days} session{'s' if days != 1 else ''}, the past test stood between {band[0]:+.1f}% and {band[2]:+.1f}% in 8 cases out of 10. "
+            note(f"<b>Live against backtest:</b> after {days} session{'s' if days != 1 else ''}, the backtest stood between {band[0]:+.1f}% and {band[2]:+.1f}% in 8 cases out of 10. "
                  f"The live record is at {now:+.1f}%, {place} that range."
                  + (" The live list paid for both buying and selling on the first day, so it starts a little low." if book in live_test.RULES else ""))
     if kind == LIVE and book in live_test.RULES:                         # the random lists exist only beside the live ones
         rank = live_test.load()[1][f"{book}_rank"].iloc[-1]
-        note(f"<b>Against chance:</b> it is ahead of {rank:.0f} of 100 lists of the same size picked at random.")
+        note(f"<b>Against random portfolios:</b> it beats {rank:.0f} of 100 portfolios of the same size picked at random.")
     numbers = record.risk(track, book, against)
     if not numbers:
-        note("Swing and beta appear after 20 sessions.")
+        note("Volatility, beta and tracking error appear after 20 sessions.")
         return
     write(ui.fact_grid([
-        ("Yearly swing", f"{numbers['swing']:.0f}%"), ("Yearly swing of the comparison", f"{numbers['swing_other']:.0f}%"),
-        ("Move per 1% of the comparison", f"{numbers['beta']:.2f}%"), ("Usual gap over a year", f"{numbers['stray']:.0f} points"),
+        ("Volatility (annualised)", f"{numbers['swing']:.0f}%"), ("Benchmark volatility (annualised)", f"{numbers['swing_other']:.0f}%"),
+        ("Beta", f"{numbers['beta']:.2f}"), ("Tracking error (annualised)", f"{numbers['stray']:.0f}%"),
         ("Worst day", f"{percent(numbers['worst_day'])} on {fmt_date(numbers['worst_day_on'])}"),
     ]))
+    note("Volatility is how widely returns swing over a year. Beta is how much the portfolio usually moves when the benchmark moves 1%. "
+         "Tracking error is how far its returns usually stray from the benchmark's over a year.")
 
 
 def _record_stocks(book: str) -> None:
-    """Which stocks made the return, in points of the money put in."""
+    """Contribution to return: what each stock added, in points of the money put in."""
     data = climb.load()
     if book == "Half cash":
-        section("Which stocks made it")
+        section("Contribution to return")
         note("It holds the same stocks as Surge, in smaller amounts when half is in cash. Choose Surge above to see them.")
         return
     if book in live_test.RULES:
@@ -1268,13 +1278,13 @@ def _record_stocks(book: str) -> None:
         made = None if data["diary"] is None else climb.earned(data["diary"], key)
     if made is None or made.empty:
         return
-    section("Which stocks made it")
-    note(f"Points of return each stock added, out of {made.sum():+.1f} in all" + (". Trading costs have their own line." if climb.COSTS in made else ", after costs."))
+    section("Contribution to return")
+    note(f"Percentage points (pp) each stock added to the total return of {made.sum():+.1f}%" + (". Trading costs have their own line." if climb.COSTS in made else ", after costs."))
     cell = lambda s: "Trading costs" if s == climb.COSTS else ui.symbol_cell(s, COMPANY.get(s))  # noqa: E731
     best, worst = made[made > 0].head(6), made[made < 0].iloc[::-1].head(6)
-    for column, title, part in zip(st.columns(2, gap="large"), ("Helped most", "Hurt most"), (best, worst)):
+    for column, title, part in zip(st.columns(2, gap="large"), ("Top contributors", "Top detractors"), (best, worst)):
         with column:
-            write(f'<div class="ws-h3">{title}</div>' + (ui.table([("Stock", False), ("Points", True)], [[cell(s), ui.signed(f"{v:+.2f}", v)] for s, v in part.items()], title)
+            write(f'<div class="ws-h3">{title}</div>' + (ui.table([("Stock", False), ("Contribution (pp)", True)], [[cell(s), ui.signed(f"{v:+.2f}", v)] for s, v in part.items()], title)
                                                          if len(part) else '<div class="ws-note">None.</div>'))
     if book not in live_test.RULES:
         done = data["trades"][data["trades"]["book"] == key]
@@ -1282,8 +1292,8 @@ def _record_stocks(book: str) -> None:
             won, lost, held = done[done["gain"] > 0], done[done["gain"] <= 0], (done["sold"] - done["bought"]).dt.days
             section("Closed trades")
             write(ui.fact_grid([
-                ("Sold at a profit", f"{len(won)} of {len(done)}"), ("Average win", percent(won["gain"].mean() * 100) if len(won) else theme.DASH),
-                ("Average loss", percent(lost["gain"].mean() * 100) if len(lost) else theme.DASH), ("Held, middle trade", f"{held.median():.0f} days"),
+                ("Win rate", f"{len(won) / len(done) * 100:.0f}% ({len(won)} of {len(done)})"), ("Average win", percent(won["gain"].mean() * 100) if len(won) else theme.DASH),
+                ("Average loss", percent(lost["gain"].mean() * 100) if len(lost) else theme.DASH), ("Median holding period", f"{held.median():.0f} days"),
             ]))
 
 
@@ -1314,13 +1324,13 @@ def page_surge_scores() -> None:
             theme.DASH if pd.isna(change) else ui.signed(f"{change:+.2f}", change), ui.signed(f"{r.gain * 100:+.0f}%", r.gain),
             "Intact" if r.trend_ok else '<span class="down">Broken</span>', ui.stage_cell(stage.get(r.symbol)),
         ])
-    write(ui.table([("Stock", False), ("Place", True), ("Score", True), ("Week change", True), ("1-year return", True),
+    write(ui.table([("Stock", False), ("Rank", True), ("Score", True), ("1-week change", True), ("1-year return", True),
                     ("Trend", False), ("Stage", False)], rows, "Surge scores", hide=(3, 5, 6),
                    help=("", "", "Higher means a stronger, steadier rise", "Against last week's score", "", "Whether the long-term rise is still holding", "")))
     if len(shown) > 200:
         note(f"First 200 of {len(shown)} shown.")
     note(f'<div style="margin-top:10px">Week ending {fmt_date(table["week"].iloc[0])}, {len(table)} stocks with a full year of prices. '
-         f"{SURGE_IS} In past tests it did little better than picking the biggest 1-year gains, so read a high score as “strong stock”, not as a safer one.</div>")
+         f"{SURGE_IS} In backtests it did little better than picking the biggest 1-year gains, so read a high score as “strong stock”, not as a safer one.</div>")
 
 
 def page_surge_portfolio() -> None:
@@ -1328,7 +1338,7 @@ def page_surge_portfolio() -> None:
     data = climb.load()
     track, held, trades, table = data["track"], data["holdings"], data["trades"], data["scores"]
     colours = {"monthly": charts.SERIES[0], "weekly": charts.SERIES[1], "all": charts.INK, "nifty500": charts.SERIES[2]}
-    names = {"monthly": "Portfolio", "weekly": "Weekly version", "all": "All stocks equally", "nifty500": "Nifty 500"}
+    names = {"monthly": "Portfolio", "weekly": "Surge weekly rebalance", "all": ALL, "nifty500": N500}
     if track is None or table is None:
         write(ui.missing_notice("Not started yet", "It appears after the next daily update."))
         return
@@ -1337,47 +1347,47 @@ def page_surge_portfolio() -> None:
         write(ui.missing_notice("Starts at the close on 28 Dec 2026", "These are the first 20 stocks, 5% each. Results appear the next morning."))
         ranked = table.set_index("symbol")
         first = climb.choose(ranked, "monthly", set())[1][: climb.SIZE]
-        section("First 20 stocks")
+        section("Initial holdings: 20 stocks")
         rows = [[ui.symbol_cell(s, COMPANY.get(s)), "5%", f"<b>{ranked.at[s, 'score']:.2f}</b>",
                  ui.signed(f"{ranked.at[s, 'gain'] * 100:+.0f}%", ranked.at[s, "gain"])] for s in first]
-        write(ui.table([("Stock", False), ("Share", True), ("Score", True), ("1-year return", True)], rows, "First 20 stocks"))
+        write(ui.table([("Stock", False), ("Weight", True), ("Score", True), ("1-year return", True)], rows, "Initial holdings"))
     else:
         now = track.iloc[-1]
-        notes = {"monthly": "after costs", "weekly": "changed every week", "all": "the fair comparison", "nifty500": "without dividends"}
+        notes = {"monthly": "after costs", "weekly": "after costs", "all": "the main benchmark", "nifty500": "price return, without dividends"}
         write(ui.stat_row(
             ui.stat_card(names[k], f"{now[k] - 100:+.1f}%", note=notes[k], swatch=colours[k], tone="up" if now[k] > 100 else "down" if now[k] < 100 else "")
             for k in names))
-        section("Value of ₹100", "Full track record", ui.query_href(view="Track record", list="Surge"))
+        section("Growth of ₹100", "Full track record", ui.query_href(view="Track record", list="Surge"))
         draw([{"data": points(track, k), "name": names[k], "color": c, "dashed": k == "all"} for k, c in colours.items()], "climb", 340)
         fall = (track["monthly"] / track["monthly"].cummax() - 1).min() * 100
-        note(f"As of {fmt_date(track.index[-1])}. Largest fall so far: {fall:.1f}%. Next review: week ending {fmt_date(climb.next_review(track.index[-1]))}.")
+        note(f"As of {fmt_date(track.index[-1])}. Max drawdown: {fall:.1f}%. Next rebalance: week ending {fmt_date(climb.next_review(track.index[-1]))}.")
         mine = held[(held["book"] == "monthly") & (held["symbol"] != climb.CASH)]
         place = {s: i for i, s in enumerate(table["symbol"], start=1)}
-        section(f"Holding now: {len(mine)} stocks")
+        section(f"Current holdings: {len(mine)} stocks")
         write(ui.table(
-            [("Stock", False), ("Bought", False), ("Share", True), ("Price change", True), ("Score place", True)],
+            [("Stock", False), ("Bought", False), ("Weight", True), ("Return", True), ("Score rank", True)],
             [[ui.symbol_cell(r.symbol, COMPANY.get(r.symbol)), fmt_date(r.bought), f"{r.value / now['monthly'] * 100:.1f}%",
               percent((r.value / r.amount - 1) * 100), str(place.get(r.symbol, theme.DASH))] for r in mine.sort_values("value", ascending=False).itertuples()],
-            "Stocks held now", hide=(1,)))
+            "Current holdings", hide=(1,), help=("", "", "Share of the portfolio's value", "Since it was bought, before costs", "Its place in the Surge scores today")))
         done = trades[trades["book"] == "monthly"].sort_values("sold", ascending=False)
         if len(done):
-            section(f"Sold: {len(done)}, {(done['gain'] > 0).mean() * 100:.0f}% at a profit")
+            section(f"Closed trades: {len(done)}, win rate {(done['gain'] > 0).mean() * 100:.0f}%")
             write(ui.table(
-                [("Stock", False), ("Bought", False), ("Sold", False), ("Result after costs", True)],
+                [("Stock", False), ("Bought", False), ("Sold", False), ("Return after costs", True)],
                 [[ui.symbol_cell(r.symbol, COMPANY.get(r.symbol)), fmt_date(r.bought), fmt_date(r.sold), percent(r.gain * 100)] for r in done.head(100).itertuples()],
-                "Stocks sold", hide=(1,)))
+                "Closed trades", hide=(1,)))
     section("How it works")
-    note("The portfolio holds up to 20 of the strongest Surge stocks in equal amounts when bought. It is reviewed once a month: stocks that have weakened are sold and "
-         "stronger ones take their place. Results are after trading costs. Prices are adjusted for splits, not dividends.<br><br><b>Past tests.</b> About 29% a year on the Nifty Total Market since Nov 2021 with falls of up to 38%, and about 22% a year on the Nifty 500 "
-         "since 2010 with falls of up to 45%, before tax. This rule was picked after seeing that history, so expect less. Judge it on the live record here, against all "
-         "stocks held equally.")
+    note("The portfolio holds up to 20 of the strongest Surge stocks in equal amounts when bought. It is rebalanced once a month: stocks that have weakened are sold and "
+         "stronger ones take their place. Results are after trading costs. Prices are adjusted for splits, not dividends.<br><br><b>Backtests.</b> CAGR of about 29% on the Nifty Total Market since Nov 2021, averaged over four choices of rebalance week, with a max drawdown of up to 38% (Track record shows only the week we use), and about 22% on the Nifty 500 "
+         "since 2010 with a max drawdown of 45%, before tax. This rule was picked after seeing that history, so expect less. Judge it on the live record here, against the "
+         "equal-weight universe.")
 
 
 # --- Guide ------------------------------------------------------------------
 ACTION_RULES = (
-    ("BUY★", "Stage 2, RS 80 or more, above the 50-session average, and within 5% of a breakout from the last 10 sessions"),
-    ("BUY", "Stage 2, RS 80 or more, above the 50-session average"),
-    ("HOLD", "Stage 2 with RS 50 to 79; or RS 80 or more in Stage 3 or below the 50-session average"),
+    ("BUY★", "Stage 2, RS 80 or more, above the 50-DMA, and within 5% of a breakout from the last 10 sessions"),
+    ("BUY", "Stage 2, RS 80 or more, above the 50-DMA"),
+    ("HOLD", "Stage 2 with RS 50 to 79; or RS 80 or more in Stage 3 or below the 50-DMA"),
     ("WAIT", "Stage 2 with RS below 50, or too little history"),
     ("WATCH★", "Stage 1 with RS 80 or more"),
     ("WATCH", "Stage 1 with RS 50 to 79"),
@@ -1387,10 +1397,44 @@ ACTION_RULES = (
 )
 
 
+PERFORMANCE_TERMS = (
+    ("Backtest", "The rule tried on past prices. It is not a live record and usually looks better than what follows."),
+    ("Live", "Followed day by day from 28 Dec 2026 as a paper portfolio, with no real money. Also called paper trading or forward testing."),
+    ("Since inception", "From the first day of the record shown."),
+    ("MTD, YTD", "Month to date and year to date: the return since the last close of the previous month or year."),
+    ("CAGR", "Compound annual growth rate: the steady yearly return that would give the same final value."),
+    ("Growth of ₹100", "What ₹100 put in on the first day is worth."),
+    ("Benchmark", "What a portfolio is measured against."),
+    ("Nifty 500 TRI", "The Total Return Index, with dividends reinvested. The plain Nifty 500 is the price return index, without dividends."),
+    ("Equal-weight universe", "Every stock a portfolio could have picked, held in equal amounts. For Surge that is the Nifty Total Market."),
+    ("Excess return", "The portfolio's return minus the benchmark's, in percentage points (pp). Some sites call it active return. It is not adjusted for risk, so it is not alpha."),
+    ("Drawdown", "How far the value is below its highest point so far. Max drawdown is the deepest one."),
+    ("Volatility", "How widely returns swing, as a yearly figure (annualised standard deviation)."),
+    ("Beta", "How much the portfolio usually moves when the benchmark moves 1%."),
+    ("Tracking error", "How far the portfolio's returns usually stray from the benchmark's over a year."),
+    ("t-statistic", "How large the average excess return is next to its margin of error. Below 2, luck is still a fair explanation."),
+    ("Contribution to return", "How many percentage points one stock added to the portfolio's return, or took away."),
+    ("Rebalance", "Selling stocks that no longer fit the rule and buying the ones that now do."),
+    ("Win rate", "The share of closed trades that made money."),
+)
+CHART_TERMS = (
+    ("MA, DMA", "Moving average: the average close over a period. The 30-week MA covers 30 weeks, the 50-DMA 50 trading days."),
+    ("Extension", "How far the price is above or below its 30-week MA. More than 20% above is called extended."),
+    ("Market breadth", "How many stocks share in a move, for example the share above their 30-week MA."),
+    ("RS line", "Price divided by the Nifty 500. It rises when the stock beats the index. RS, the rank from 1 to 99, is a different measure."),
+    ("Pivot", "The price a stock must close above to break out: here, the highest high of the last 50 sessions."),
+    ("Relative volume", "The last session's volume against the average of the 50 before."),
+    ("Up/down volume", "Volume on rising days divided by volume on falling days, over 50 sessions. Above 1.3 is accumulation (buying), below 0.7 distribution (selling)."),
+    ("VCP", "Volatility contraction pattern: price swings that get smaller while volume dries up. The idea is Minervini's, the detector is ours."),
+    ("Turnover", "The value of shares traded in a day, in rupees."),
+    ("ATR", "Average true range: the usual daily move."),
+)
+
+
 def page_methodology() -> None:
     heading("Guide", "What the numbers mean, how the labels are made, and how far to trust them.")
     section("Stage")
-    note("A stock's stage says where its price sits against its 30-week line, the average close of the last 30 weeks.")
+    note("A stock's stage says where its price sits against its 30-week moving average (MA), the average close of the last 30 weeks.")
     write(ui.stage_bar(BREADTH["stages"]))
     section("Relative strength (RS)")
     note("A rank from 1 to 99 of the last year's return, with the latest three months counting double. RS 90 means the stock did better than about "
@@ -1400,10 +1444,14 @@ def page_methodology() -> None:
                    [[ui.action_chip(label), rule, f"{int((DATA['Action'] == label).sum()):,}"] for label, rule in ACTION_RULES], "Action labels"))
     section("Surge")
     note(SURGE_IS + " The Surge portfolio follows the strongest of these stocks on paper. The exact calculation is our own and is not published here.")
+    section("Glossary")
+    for title, terms, shown in (("Performance terms", PERFORMANCE_TERMS, True), ("Price and volume terms", CHART_TERMS, False)):
+        with st.expander(title, expanded=shown):
+            write(ui.table([("Term", False), ("Meaning", False)], [[f"<b>{ui.esc(term)}</b>", ui.esc(meaning)] for term, meaning in terms], title))
     section("How far to trust it")
-    note("In a test on the Nifty 500 from 2018 to 2026, holding the 20 BUY stocks with the highest RS, reviewed weekly, made 21.7% a year before tax against "
-         "9.9% for all members held equally. At its worst it lost 43%. That is close to a plain momentum strategy, so it adds little to one you already run. "
-         "Past tests always look better than what follows; the paper portfolios on this site are there to check.")
+    note("In a backtest on the Nifty 500 from 2018 to 2026, holding the 20 BUY stocks with the highest RS, rebalanced weekly, had a CAGR of 21.7% before tax against "
+         "9.9% for the equal-weight universe. Its max drawdown was 43%. That is close to a plain momentum strategy, so it adds little to one you already run. "
+         "Backtests always look better than what follows; the paper portfolios on this site are there to check.")
     section("Stage, RS and signal formulas")
     sections = [
         (
@@ -1421,14 +1469,14 @@ def page_methodology() -> None:
             "confirmed after it breaks out. Locked-spec v2.2 adds the structure that precedes "
             "it, sourced from Minervini alongside Weinstein and O'Neil rather than invented. "
             "The RS line is Close ÷ Nifty 500 on the sessions both actually traded; when it "
-            "reaches a 52-week high while price is still 5% or more below its own, relative "
-            "strength is leading price — O'Neil's tell. Contraction splits the 50-session base "
+            "reaches a 52-week high while price is still 5% or more below its own, the RS line "
+            "has made a new high before price — O'Neil's early sign. Contraction splits the 50-session base "
             "into five blocks and compares the last block's high-low range against the first; "
             "volume dry-up compares the last ten sessions against the fifty before them, which "
-            "is the opposite instrument to the volume ratio used for breakouts. The pivot is "
+            "is the opposite instrument to the relative volume used for breakouts. The pivot is "
             "the highest high of the 50 sessions before the latest one, and a breakout is a close "
             "above it. Stage 1 readiness counts five conditions. Apart from the pivot, none of it "
-            "is a decision rule. In our tests contracting bases did about as well as other Stage 2 "
+            "is a decision rule. In our tests VCP stocks did about as well as other Stage 2 "
             "stocks, and Stage 1 stocks scoring 4 or 5 still trailed the market. "
             "Three of the trend template's eight thresholds are provisional — the 52-week-low, "
             "52-week-high and RS cut-offs are transcribed from the published template and await "
@@ -1452,7 +1500,7 @@ def page_methodology() -> None:
         ),
         (
             "Stage",
-            "The 30-week line is a simple average over every valid session in a 30-calendar-week window "
+            "The 30-week MA is a simple average over every valid session in a 30-calendar-week window "
             "ending at T — not a fixed 150-row trading-day average. Slope is the 10-session percentage "
             "change in that average. Stage 2 Advancing: close above the line, slope positive. Stage 4 "
             "Declining: at or below, slope not positive. When only one of the two holds, the last "
@@ -1461,17 +1509,17 @@ def page_methodology() -> None:
             "trend in its history has no stage.",
         ),
         (
-            "The 10-week line",
+            "The 10-week MA",
             "Adopted in locked-spec v2.1, built with exactly the same calendar-window construction as "
-            "the 30-week line so the two are directly comparable. It is a trend reference and a "
+            "the 30-week MA so the two are directly comparable. It is a trend reference and a "
             "checklist input; it does not reclassify Stage and no locked signal depends on it.",
         ),
         (
             "52-week range, volume and accumulation",
             "The 52-week high is the maximum adjusted High over the preceding 52 calendar weeks, "
             "requiring at least 200 valid sessions; the 52-week low mirrors it exactly. Proximity means "
-            "close at or above 97% of that high. Volume ratio divides the latest completed session's "
-            "volume by the mean of the 50 sessions before it, which excludes the session itself. U/D "
+            "close at or above 97% of that high. Relative volume divides the latest completed session's "
+            "volume by the mean of the 50 sessions before it, which excludes the session itself. Up/down volume "
             "sums up-volume against down-volume over the 50 completed sessions ending at T; unchanged "
             "closes count as neither. Bands: above 1.5 strong accumulation, above 1.3 accumulating, "
             "0.7–1.3 neutral, below 0.7 distribution warning, below 0.6 heavy distribution.",
@@ -1479,15 +1527,15 @@ def page_methodology() -> None:
         (
             "Breakout and confirmation",
             "A breakout is a Stage 2 close above the highest high of the 50 sessions before it, on a "
-            "volume ratio above 1.5. It belongs to that one session. Confirmation additionally "
-            "requires U/D above 1.3. A stock is in buy range while it is in Stage 2, broke out in "
+            "relative volume above 1.5. It belongs to that one session. Confirmation additionally "
+            "requires up/down volume above 1.3. A stock is in buy range while it is in Stage 2, broke out in "
             "the last 10 sessions and is no more than 5% past that pivot, which is O'Neil's limit "
             "for chasing.",
         ),
         (
             "Timing warnings",
-            "Extended is close above 1.20 × the 30-week line. Below-50DMA is close under the 50 "
-            "completed-session average. Below-50DMA turns a BUY into a HOLD. Extended is a warning "
+            "Extended is close above 1.20 × the 30-week MA. Below 50-DMA is close under the average of the last 50 "
+            "completed sessions. Below 50-DMA turns a BUY into a HOLD. Extended is a warning "
             "about size only: extended leaders did no worse in our tests. Neither "
             "reclassifies Stage. The guide's pullback-with-volume-drying condition was held open "
             "through v2.1 for want of a precise definition; v2.2 closes it by sourcing the "
@@ -1497,11 +1545,11 @@ def page_methodology() -> None:
             "The Action layer",
             "Stage 4 is always SELL. Stage 3 is HOLD at RS 80+, REDUCE at 50–79, SELL below 50. "
             "Stage 1 is WATCH★ at RS 80+, WATCH at 50–79, AVOID below 50. In Stage 2, RS below 50 "
-            "gives WAIT, 50–79 gives HOLD, and 80+ gives BUY while the close is above its 50-session "
-            "average, else HOLD. BUY★ is a BUY that is also in buy range. "
-            "Tested on 20 equal places filled by highest RS and reviewed weekly, these labels made "
-            "21.7% a year on the Nifty 500 from 2018 to 2026 before tax, against 9.9% for all "
-            "members held equally, with a worst fall of 43%. The old labels lost 0.6% a year with half "
+            "gives WAIT, 50–79 gives HOLD, and 80+ gives BUY while the close is above its 50-DMA, "
+            "else HOLD. BUY★ is a BUY that is also in buy range. "
+            "Tested on 20 equal places filled by highest RS and rebalanced weekly, these labels had a CAGR of "
+            "21.7% on the Nifty 500 from 2018 to 2026 before tax, against 9.9% for the equal-weight "
+            "universe, with a max drawdown of 43%. The old labels had a CAGR of \u22120.6% with half "
             "the money in cash. The rules were picked "
             "from eight versions on 2010–2017. A BUY is close to a momentum rank, so expect overlap "
             "with a momentum book.",
@@ -1513,7 +1561,7 @@ def page_methodology() -> None:
         ),
         (
             "Attribution and limits",
-            "Each rule belongs to one author. Stan Weinstein: the stages, the 30-week line, Mansfield "
+            "Each rule belongs to one author. Stan Weinstein: the stages, the 30-week MA, Mansfield "
             "relative strength and the 2× weekly volume test. William O'Neil: the RS rank, 50-session "
             "up/down volume, the breakout on heavy volume and the 5% buy range; the 40/20/20/20 weights "
             "are the common reconstruction of his rating, not a published formula. Ours: the pivot as a "

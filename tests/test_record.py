@@ -36,16 +36,16 @@ def test_every_frequency_multiplies_to_the_whole(frequency):
 
 def test_look_backs_leave_out_what_is_not_covered():
     got = r.summary(frame([100, 99, 101, 102]))
-    assert set(got) == {"1 day", "Since the start"}
-    assert got["1 day"]["a"] == pytest.approx(102 / 101 * 100 - 100) and got["Since the start"]["a"] == pytest.approx(2)
+    assert set(got) == {"1 day", "Since inception"}
+    assert got["1 day"]["a"] == pytest.approx(102 / 101 * 100 - 100) and got["Since inception"]["a"] == pytest.approx(2)
     long = r.summary(frame(np.linspace(100, 200, 530)))
-    assert {"1 week", "1 year", "Year so far", "A year, since the start"} <= set(long) and "3 years" not in long
+    assert {"1 week", "1 year", "YTD", "CAGR"} <= set(long) and "3 years" not in long
 
 
 def test_buying_costs_on_the_first_day_are_counted():
     t = r.with_start(frame([98.5, 99], "2026-12-28"))
     assert t["a"].tolist() == [100, 98.5, 99] and t.index[0] == pd.Timestamp("2026-12-25")
-    assert r.summary(t)["Since the start"]["a"] == pytest.approx(-1)
+    assert r.summary(t)["Since inception"]["a"] == pytest.approx(-1)
 
 
 def test_the_worst_fall_and_its_dates():
@@ -109,7 +109,7 @@ def test_before_the_start_the_page_offers_the_past_test_and_says_so():
     at = _open("Track record")
     page = " ".join(m.value for m in at.markdown)
     if "The live record starts" in page:                                # true until the first session is published
-        assert "This is a test on old prices, not a record" in page
+        assert "This is a backtest on past prices, not a live record" in page
 
 
 def words(at):
@@ -152,15 +152,15 @@ def test_the_past_test_of_every_portfolio(book, not_started):
     at = open_record(book)
     page = words(at)
     assert at.button_group(key="record_kind").value == "past" and at.button_group(key="record_book").value == book
-    for part in ("Growth of ₹100", "By period", "Calendar", "Skill or luck?", "How the test was made", "This is a test on old prices, not a record", "29 Oct 2021"):
+    for part in ("Growth of ₹100", "Trailing returns", "Returns by period", "Monthly and calendar-year returns", "Statistical significance: skill or luck?", "Backtest methodology", "This is a backtest on past prices, not a live record", "29 Oct 2021"):
         assert part in page, part
-    for live_only in ("Against chance", "On course?", "Which stocks made it", "How it is recorded"):
+    for live_only in ("Against random portfolios", "Live against backtest", "Contribution to return</h2>", "How it is recorded"):
         assert live_only not in page, live_only
     assert ("published paper, but we chose it after" in page) == (book == "S6")
     assert ("one of the best of 3,886 tried" in page) == (book in ("S1", "S2", "S3", "S4", "S5"))
     assert ("0.22% to 0.87% of each trade" in page) == (book in lt.RULES)
     assert ("The main portfolio." in page) == (book == "Surge")
-    for other in ("All stocks equally", "Nifty 500"):
+    for other in ("Equal-weight universe", "Nifty 500"):
         at.session_state["record_against"] = other
         assert not at.run().exception
 
@@ -168,16 +168,16 @@ def test_the_past_test_of_every_portfolio(book, not_started):
 def test_the_past_table_has_every_portfolio_and_says_why_it_flatters(not_started):
     at = open_record("Surge")
     head, rows = standing_rows(at)
-    assert head == ["Portfolio", "Since 29 Oct 2021", "A year", "Lead a year", "Largest fall"]
+    assert head == ["Portfolio", "Since inception", "CAGR", "Excess return (pp a year)", "Max drawdown"]
     names = [r[0] for r in rows]
     assert names[0] == "Surge portfolio Main" and names[1].startswith("Experiments") and sum("Main" in n for n in names) == 1
-    assert [n.split(" ·")[0] for n in names[4:10]] == list(lt.RULES) and names[2:4] == ["Surge, changed every week", "Surge, half in cash in weak markets"] and names[-1] == "Nifty 500 TRI, with dividends"
+    assert [n.split(" ·")[0] for n in names[4:10]] == list(lt.RULES) and names[2:4] == ["Surge weekly rebalance", "Surge with 200-DMA cash filter"] and names[-1] == "Nifty 500 TRI (total return)"
     got = {n.split(" ·")[0]: r for n, r in zip(names, rows)}
     past = lt.load_past()
-    a_year = r.summary(past)["A year, since the start"]
+    a_year = r.summary(past)["CAGR"]
     assert got["S1"][1:4] == [f"{past['S1'].iloc[-1] - 100:+.1f}%", f"{a_year['S1']:+.1f}%", f"{a_year['S1'] - a_year['universe']:+.1f}"]
     page = words(at)
-    for caveat in ("Old prices, not a record.", "best of 3,886 rules", "S6 comes from a published paper", "only once a year", "0.22% to 0.87%", "The live record starts"):
+    for caveat in ("A backtest on past prices, not a live record.", "best of 3,886 rules", "S6 comes from a published paper", "only once a year", "0.22% to 0.87%", "The live record starts"):
         assert caveat in page, caveat
     assert "list=S1&amp;record=past" in page and "dummy" not in page.lower()
 
@@ -215,15 +215,15 @@ def test_the_page_once_the_record_has_begun(started):
         at.run()
         assert not at.exception
         page = " ".join(m.value for m in at.markdown)
-        assert "Which stocks made it" in page and "This is a test on old prices" not in page
+        assert "Contribution to return</h2>" in page and "This is a backtest on past prices" not in page
         assert at.button_group(key="record_book").value == book
-        assert at.button_group(key="record_kind").value == "live" and "How it is recorded" in page and "On course?" in page
-        assert ("Against chance" in page) == (book in lt.RULES)
+        assert at.button_group(key="record_kind").value == "live" and "How it is recorded" in page and "Live against backtest" in page
+        assert ("Against random portfolios" in page) == (book in lt.RULES)
         head, rows = standing_rows(at)
-        assert head == ["Portfolio", "1 day", "1 week", "This month", "3 months", "Since 28 Dec 2026", "Lead", "Largest fall"]
+        assert head == ["Portfolio", "1 day", "1 week", "MTD", "3 months", "Since inception", "Excess return (pp)", "Max drawdown"]
         assert rows[0][0] == "Surge portfolio Main" and len([x for x in rows if len(x) > 1]) == 12
         past = open_record(book, record="past")
-        assert "This is a test on old prices" in words(past) and "Against chance" not in words(past) and "The live record starts" not in words(past)
+        assert "This is a backtest on past prices" in words(past) and "Against random portfolios" not in words(past) and "The live record starts" not in words(past)
     for frequency in r.FREQUENCIES:
         at.button_group(key="record_frequency").set_value(frequency).run()
         assert not at.exception

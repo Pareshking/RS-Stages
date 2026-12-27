@@ -61,7 +61,7 @@ def test_the_index_starts_on_the_day_the_stocks_were_bought():
 
 def test_the_track_record_is_compared_with_the_tri_first():
     app = _app("Track record")
-    pick = [s for s in app.selectbox if s.label == "Compare with"][0]
+    pick = [s for s in app.selectbox if s.label == "Benchmark"][0]
     assert pick.value == "Nifty 500 TRI" and "the Nifty 500 TRI" in _markdown(app)
     for other in pick.options[1:]:
         app.session_state["record_against"] = other
@@ -71,7 +71,7 @@ def test_the_track_record_is_compared_with_the_tri_first():
 
 def test_each_setup_says_what_to_expect():
     app = _app("Setups")
-    for name in ("Trend template", "RS leading price", "Contracting base", "Stage 1 ready", "Next in line", "Stacked (2+)"):
+    for name in ("Trend template", "RS line new high before price", "VCP", "Stage 1 ready", "Next in line", "Multiple setups (2+)"):
         app.session_state["setups_group"] = name
         app.run()
         text = _markdown(app)

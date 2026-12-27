@@ -51,8 +51,8 @@ def test_transition_groups_contain_only_symbols_that_actually_changed():
     assert list(groups["Entered Stage 2 — Advancing"]["rows"]["Symbol"]) == ["A"]
     assert list(groups["Left Stage 2 — Advancing"]["rows"]["Symbol"]) == ["B"]
     assert list(groups["New breakout"]["rows"]["Symbol"]) == ["A"]
-    assert list(groups["Reclaimed the 10-week line"]["rows"]["Symbol"]) == ["A"]
-    assert list(groups["Lost the 10-week line"]["rows"]["Symbol"]) == ["B"]
+    assert list(groups["Reclaimed the 10-week MA"]["rows"]["Symbol"]) == ["A"]
+    assert list(groups["Lost the 10-week MA"]["rows"]["Symbol"]) == ["B"]
     # C changed nothing and must not appear anywhere.
     for payload in groups.values():
         assert "C" not in set(payload["rows"]["Symbol"])
@@ -68,8 +68,8 @@ def test_a_field_missing_from_either_snapshot_produces_no_transition():
     """A field's arrival in the pipeline must not be reported as a market change."""
     previous = PREVIOUS.drop(columns=["Above_MA_10W"])
     groups = transitions(CURRENT, previous)
-    assert "Reclaimed the 10-week line" not in groups
-    assert "Lost the 10-week line" not in groups
+    assert "Reclaimed the 10-week MA" not in groups
+    assert "Lost the 10-week MA" not in groups
     # Fields present on both sides still diff normally.
     assert "New breakout" in groups
 

@@ -71,8 +71,8 @@ def test_rs_line_values_still_appear_somewhere_on_the_page():
 
 def test_volume_and_ud_values_still_appear_after_removing_the_threshold_table():
     text = _stock_text(_any_symbol())
-    assert "Volume ratio" in text
-    assert "U/D ratio" in text
+    assert "Relative volume" in text
+    assert "Up/down volume" in text
 
 
 def test_oneil_box_shows_its_own_conclusion_not_weinsteins():
