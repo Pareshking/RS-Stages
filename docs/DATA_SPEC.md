@@ -47,6 +47,9 @@ The official Nifty Total Market index is reviewed semi-annually according to NSE
 Prices are adjusted for splits, bonuses, demergers, rights issues and dividends of 10% or more; volume by the inverse. A job stops when
 more than one weekday of prices is missing. Nothing is forward-filled or interpolated.
 
+Known limit: volume is also raised before a demerger, rights issue or large dividend, though the number of shares did not change. Close x volume stays
+the rupees actually traded, but volume compared across such a date looks lower after it. Five of 750 stocks had one in the year to 24 Dec 2026.
+
 ## Decision Boundary
 
 The system makes decisions before the upcoming NSE session opens.
