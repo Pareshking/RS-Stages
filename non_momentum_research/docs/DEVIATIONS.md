@@ -18,3 +18,8 @@
    60-day move is taken as a merger (no loss), since the action list rarely names mergers.
 7. **27 Dec 2026, after Stage 3, before Validation.** No setting changed the picture, so nothing was tuned. Frozen for Validation and
    the lockbox: 20 stocks, equal weight, January and July, sold when the rank falls below 40, all tiers.
+
+## Found after the study (27 Dec 2026)
+The price panel left out some real companies because they were missing from the filings list used to separate companies from funds. MCX,
+SpiceJet and about 25 other current or former Nifty 500 names are affected, out of 3,085 companies kept. The study, the lucky search, the
+five-year windows and the live test's comparison list were all built without them. They have not been re-run.
