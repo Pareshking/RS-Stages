@@ -32,8 +32,8 @@ def test_the_local_sources_watcher_is_disabled():
     ``sys.modules.pop(spec.name)``, so an eviction landing inside another
     thread's import of that package raises ``KeyError: 'rs_stages'`` there.
 
-    The deployed source never changes while the process runs, so the watcher
-    has nothing to gain and this to lose.
+    An update does change the source while the process runs. app.py handles that
+    itself, once per change and before its imports (use_current_files).
     """
     config = tomllib.loads(CONFIG.read_text())
     assert config.get("server", {}).get("fileWatcherType") == "none"
@@ -92,3 +92,33 @@ def test_the_typeface_is_served_by_the_app_itself():
     assert config["server"]["enableStaticServing"] is True
     for face in config["theme"]["fontFaces"]:
         assert (ROOT / face["url"].removeprefix("app/")).exists()
+
+
+def test_an_update_replaces_the_loaded_files_on_a_running_site(tmp_path):
+    """The Track record page failed on the live site: a new app.py ran on the climb.py loaded before the update."""
+    from streamlit.testing.v1 import AppTest
+
+    source = APP.read_text(encoding="utf-8")
+    guard = source[source.index("@st.cache_resource"):source.index("from rs_stages import")]
+    package = tmp_path / "rs_stages"
+    package.mkdir()
+    (package / "part.py").write_text("VALUE = 'old'\n")
+    script = tmp_path / "app.py"
+    old = "import streamlit as st\nfrom rs_stages import part\nst.write(part.VALUE)\n"
+    script.write_text(old)
+
+    kept = {name: sys.modules.pop(name) for name in list(sys.modules) if name.split(".")[0] == "rs_stages"}
+    sys.path.insert(0, str(tmp_path))
+    try:
+        assert AppTest.from_file(str(script)).run().markdown[0].value == "old"
+        (package / "part.py").write_text("VALUE = 'updated'\n")
+        assert AppTest.from_file(str(script)).run().markdown[0].value == "old"  # the fault
+        script.write_text("import logging\nimport pathlib\nimport sys\n" + old.replace("from rs_stages", guard + "\nfrom rs_stages", 1))
+        assert AppTest.from_file(str(script)).run().markdown[0].value == "updated"
+        (package / "part.py").write_text("VALUE = 'updated again'\n")
+        assert AppTest.from_file(str(script)).run().markdown[0].value == "updated again"
+    finally:
+        sys.path.remove(str(tmp_path))
+        for name in [name for name in sys.modules if name.split(".")[0] == "rs_stages"]:
+            del sys.modules[name]
+        sys.modules.update(kept)

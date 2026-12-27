@@ -6,30 +6,19 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rs_stages import climb  # noqa: E402
-from rs_stages.data import INDEX_TICKERS, yfinance_symbol  # noqa: E402
+from rs_stages.prices import closes  # noqa: E402
 
 UNIVERSE = climb.ROOT.parent / "data" / "ind_niftytotalmarket_list.csv"
 
 
-def download(symbols: list[str], start: pd.Timestamp, last: pd.Timestamp) -> pd.DataFrame:
-    import yfinance as yf
-
-    tickers = {yfinance_symbol(s): s for s in symbols} | {INDEX_TICKERS["NIFTY_500"]: "NIFTY_500"}
-    close = yf.download(list(tickers), start=start, end=last + pd.Timedelta(days=1), auto_adjust=False, progress=False, threads=8)["Close"]
-    close.index = pd.to_datetime(close.index).tz_localize(None).normalize()
-    return close.rename(columns=tickers)
-
-
 def main() -> None:
-    now = pd.Timestamp.now(tz="Asia/Kolkata")
-    last = (now if now.hour >= 16 else now - pd.Timedelta(days=1)).tz_localize(None).normalize()     # a session counts once it has closed
+    last = (pd.Timestamp.now(tz="Asia/Kolkata") - pd.Timedelta(days=1)).tz_localize(None).normalize()     # a session's prices are published overnight
     old = climb.load()
     members = sorted(s for s in pd.read_csv(UNIVERSE)["Symbol"].astype(str) if not s.startswith("DUMMY"))
     held, trades, track = climb.begin() if old["track"] is None else (old["holdings"], old["trades"], old["track"])
     owned = set(held["symbol"]) - {climb.CASH}
-    close = download(sorted(set(members) | owned), min(held["bought"].min(), last) - pd.Timedelta(days=560), last)
+    close = closes(sorted(set(members) | owned), min(held["bought"].min(), last) - pd.Timedelta(days=560), last)
     index = close.pop("NIFTY_500").dropna()
-    close = close.loc[close.index.isin(index.index)]
     held, trades, track = climb.advance(held, trades, track, close, index, members, new := [])
 
     whole = climb.complete(close, members)

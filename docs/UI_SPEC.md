@@ -57,7 +57,7 @@ filters (`?view=Screener&industry=Healthcare`, `?view=Stock&symbol=TCS`). Older 
 | | `Surge portfolio` | The 20-stock paper portfolio picked by surge score. |
 | | Surge scores (`Surge`) | Every stock's score. |
 | | `Live test` | Six fixed lists followed for a year. |
-| Guide | `Methodology` | What the numbers mean, how far to trust them, every formula. |
+| Guide | `Methodology` | What the numbers mean, what Surge is (never its formula, nor Next in line's), and the published stage, RS and signal formulas. |
 | (search, or any stock name) | `Stock` | One stock. |
 
 ## Action framework

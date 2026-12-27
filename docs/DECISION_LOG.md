@@ -131,6 +131,12 @@ rebuilds the container — so the watcher has nothing to gain. `fileWatcherType`
 is set to `none`, which leaves `_watched_modules` empty, which leaves the
 eviction set empty. The race becomes unreachable rather than merely unlikely.
 
+**Corrected 27 Dec 2026.** A commit does change the source while the process is
+running: the site pulls it without a restart. After the Track record update the
+new `app.py` ran on the old `climb.py` and that page failed. The watcher stays
+off; `app.py` drops the loaded `rs_stages` files itself, once per change and
+before it imports them (`use_current_files`).
+
 ### D-2.1.8 — Charts render through `st.iframe`
 
 Both charts embedded through `st.components.v1.html`, which Streamlit scheduled

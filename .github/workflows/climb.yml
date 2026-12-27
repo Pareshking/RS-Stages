@@ -1,8 +1,9 @@
 name: Climb Update
 
 on:
-  # 18:52 IST on weekdays, after the close and clear of the other publishing jobs.
+  # 07:52 IST the morning after each session: the price file is ready around 01:00 IST. The 18:52 IST run catches up if that one was missed.
   schedule:
+    - cron: "22 2 * * 2-6"
     - cron: "22 13 * * 1-5"
   workflow_dispatch:
 

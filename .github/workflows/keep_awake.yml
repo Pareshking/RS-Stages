@@ -1,0 +1,30 @@
+name: Keep the site awake
+
+# Streamlit puts the site to sleep after 12 hours without a visit. GitHub often starts scheduled runs late or skips them, so
+# a visit every 8 hours would leave a 16-hour gap after one skipped run. Every 4 hours survives a skipped run.
+on:
+  schedule:
+    - cron: "43 */4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keep-awake
+  cancel-in-progress: true
+
+jobs:
+  visit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: scripts/keep_awake.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install --quiet playwright==1.63.0
+      - run: python scripts/keep_awake.py
