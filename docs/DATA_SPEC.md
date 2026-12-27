@@ -36,9 +36,11 @@ The official Nifty Total Market index is reviewed semi-annually according to NSE
 
 ## Market Data
 
-All prices come from the Paresh repository's `data-latest` release, read by `rs_stages/prices.py`:
+`rs_stages/prices.py` reads every price. All but the newest NSE days come from the Paresh repository:
 
-- `nse_daily_bars.parquet`: close, high, low and volume, for the daily research run.
+- NSE's daily file (bhavcopy) gives high, low and volume as printed: `nse_raw_pack.parquet`, Paresh's Saturday copy, and NSE itself for newer days.
+- `nse_long_close.parquet` holds the adjusted closes. Paresh's close / NSE's close is that day's adjustment, applied to high and low, and its inverse to volume.
+  The run stops when more than 2% of stocks differ on the newest day.
 - `nse_long_close.parquet`, and `screener_prices.parquet` for stocks it lacks: closes for the paper portfolios.
 - `data/benchmarks.csv`: the Nifty 500, without dividends.
 

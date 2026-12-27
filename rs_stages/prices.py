@@ -1,11 +1,15 @@
-"""Every price this site uses, from the files the owner's Paresh repository publishes each night.
+"""Every price this site uses: NSE's own daily file (the bhavcopy), adjusted to the closes the owner's Paresh repository publishes.
 
-Adjusted for splits, bonuses, demergers, rights issues and dividends of 10% or more, not for ordinary dividends. Yahoo is not used: on 24 Dec 2026 it had left old prices unadjusted
-for INDIAGLYCO, VEDL and TRENT, which showed falls that never happened.
+NSE prints each day as it traded. Paresh's closes are the same prices adjusted for splits, bonuses, demergers, rights issues and dividends
+of 10% or more, and checked against Screener every night. So on any day Paresh's close / NSE's close is the adjustment, and it is applied
+to that day's high, low and volume. Ordinary dividends are not adjusted for. Yahoo is not used: on 24 Dec 2026 it had left old prices
+unadjusted for INDIAGLYCO, VEDL and TRENT, which showed falls that never happened.
 """
 from __future__ import annotations
 
 import io
+import json
+import time
 import urllib.request
 
 import numpy as np
@@ -13,14 +17,25 @@ import pandas as pd
 
 RELEASE = "https://github.com/pareshking/paresh/releases/download/data-latest/"
 NSE, SCREENER = RELEASE + "nse_long_close.parquet", RELEASE + "screener_prices.parquet"
-BARS = RELEASE + "nse_daily_bars.parquet"         # close, high, low and volume on the same basis
+PACK = RELEASE + "nse_raw_pack.parquet"           # NSE's daily files as printed, rebuilt on Saturdays; newer days come from NSE
+REPORT = RELEASE + "nse_long_report.json"         # says which old symbols were joined to today's
+BHAVCOPY = "https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_{:%Y%m%d}_F_0000.csv.zip"
 INDEX = "https://raw.githubusercontent.com/pareshking/paresh/main/data/benchmarks.csv"
+SERIES = {"EQ": 0, "BE": 1, "RR": 1, "IV": 1, "BZ": 2, "T0": 3, "SM": 4, "ST": 4, "SZ": 5}        # the first one traded that day is used
+MAX_DAYS = 15       # days asked of NSE in one run; more means Paresh's Saturday file has stopped
+MAX_UNLIKE = 0.02   # share of stocks whose NSE close may differ from Paresh's on the newest day
 MAX_MISSING = 1     # weekdays without prices; one may be a market holiday, more fails the job so that GitHub reports it
 
 
 def fetch(url: str) -> io.BytesIO:
-    with urllib.request.urlopen(url, timeout=120) as reply:
-        return io.BytesIO(reply.read())
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=120) as reply:
+                return io.BytesIO(reply.read())
+        except OSError:
+            if attempt == 2:
+                raise
+            time.sleep(5)
 
 
 def index_close() -> pd.Series:
@@ -35,15 +50,63 @@ def check_fresh(newest: pd.Timestamp | None, last: pd.Timestamp) -> None:
         raise SystemExit(f"Paresh's price file has nothing after {None if newest is None else newest.date()}.")
 
 
+def bhavcopy(day: pd.Timestamp) -> pd.DataFrame:
+    """One day of NSE's file, as printed."""
+    names = {"SctySrs": "series", "TckrSymb": "symbol", "ClsPric": "close", "HghPric": "high", "LwPric": "low", "TtlTradgVol": "volume"}
+    raw = pd.read_csv(fetch(BHAVCOPY.format(day)), compression="zip", usecols=["TradDt", *names])
+    if set(pd.to_datetime(raw["TradDt"])) != {day}:
+        raise ValueError(f"NSE's file for {day.date()} holds another day")
+    return raw.rename(columns=names).drop(columns="TradDt").assign(date=day)
+
+
+def as_printed(days: pd.DatetimeIndex) -> pd.DataFrame:
+    """NSE's rows for `days`: from Paresh's copy where it has them, the newer ones from NSE."""
+    columns = ["date", "series", "symbol", "close", "high", "low", "volume"]
+    old = pd.read_parquet(fetch(PACK), columns=columns, filters=[("date", ">=", days[0])])
+    old["date"] = pd.to_datetime(old["date"])
+    newer = days[days > old["date"].max()] if len(old) else days
+    if len(newer) > MAX_DAYS:
+        raise SystemExit(f"Paresh's copy of NSE's files has nothing after {old['date'].max() if len(old) else None}.")
+    rows = [old]
+    for day in newer:
+        rows.append(bhavcopy(day)[columns])
+        time.sleep(1)
+    rows = pd.concat(rows, ignore_index=True)
+    return rows[rows["date"].isin(days) & rows["series"].isin(list(SERIES))]
+
+
 def histories(symbols: list[str], start: pd.Timestamp, end: pd.Timestamp) -> dict[str, pd.DataFrame]:
     """Close, High, Low and Volume by session for each symbol that has any, from `start` up to but not including `end`."""
+    last = pd.Timestamp(end) - pd.Timedelta(days=1)
     yesterday = (pd.Timestamp.now(tz="Asia/Kolkata") - pd.Timedelta(days=1)).tz_localize(None).normalize()
-    bars = pd.read_parquet(fetch(BARS))
-    bars["date"] = pd.to_datetime(bars["date"])
-    bars = bars[(bars["date"] >= pd.Timestamp(start)) & (bars["date"] < pd.Timestamp(end)) & bars["symbol"].isin(symbols)]
-    check_fresh(None if bars.empty else bars["date"].max(), min(yesterday, pd.Timestamp(end) - pd.Timedelta(days=1)))
-    return {symbol: rows.set_index("date")[["close", "high", "low", "volume"]].rename(columns=str.capitalize).rename_axis(columns=None).sort_index()
-            for symbol, rows in bars.groupby("symbol", observed=True)}
+    adjusted = pd.read_parquet(fetch(NSE)).loc[pd.Timestamp(start):last]
+    check_fresh(None if adjusted.empty else adjusted.index[-1], min(yesterday, last))
+    adjusted = adjusted[[s for s in symbols if s in adjusted]]
+    joined = json.load(fetch(REPORT))["renames_landed"]
+
+    def today(symbol: str) -> str:
+        for _ in range(9):
+            symbol = joined.get(symbol, symbol)
+        return symbol
+
+    rows = as_printed(adjusted.index)
+    rows["name"] = rows["symbol"].map({s: today(s) for s in rows["symbol"].unique()})
+    # On a day both symbols traded, today's own row is the one to use.
+    rows = rows.assign(rank=rows["series"].map(SERIES), other=rows["name"] != rows["symbol"]).sort_values(["other", "rank"], kind="stable")
+    rows = rows[rows["name"].isin(adjusted.columns)].drop_duplicates(["date", "name"])
+    printed = {k: rows.pivot(index="date", columns="name", values=k).reindex(index=adjusted.index, columns=adjusted.columns).astype(float)
+               for k in ("close", "high", "low", "volume")}
+    factor = adjusted / printed["close"]
+    unlike = ((factor.iloc[-1].dropna() - 1).abs() > 0.001).mean()
+    if not unlike <= MAX_UNLIKE:
+        raise SystemExit(f"NSE's closes and Paresh's differ for {unlike:.0%} of stocks on {adjusted.index[-1].date()}.")
+    out = {}
+    for s in adjusted:
+        frame = pd.DataFrame({"Close": adjusted[s], "High": printed["high"][s] * factor[s], "Low": printed["low"][s] * factor[s],
+                              "Volume": printed["volume"][s] / factor[s]}).dropna(subset="Close").rename_axis(None)
+        if len(frame):
+            out[s] = frame
+    return out
 
 
 def closes(symbols: list[str], start: pd.Timestamp, last: pd.Timestamp) -> pd.DataFrame:

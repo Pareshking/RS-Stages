@@ -35,7 +35,7 @@ No implementation may silently invent a missing mathematical definition. If the 
 
 ## 3. Market data and information boundary
 
-- Data source: the Paresh repository's nightly files of NSE prices (`rs_stages/prices.py`), and no other (v2.6, D-2.6.0).
+- Data source: NSE's daily file, adjusted to the Paresh repository's closes (`rs_stages/prices.py`), and no other (v2.6, D-2.6.0).
 - Adjusted for splits, bonuses, demergers, rights issues and dividends of 10% or more, not for ordinary dividends.
 - Core price inputs: adjusted Close and adjusted High.
 - Volume: divided by the same adjustment as that day's price.

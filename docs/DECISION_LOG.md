@@ -748,8 +748,9 @@ daily; nothing showed them by period. `rs_stages/record.py` works out every retu
 is saved from the first session, because what was held on a past day could otherwise only be rebuilt. The past test is shown apart from the live record.
 The Nifty 500 line now starts at the buying close; it had started one session earlier than the portfolios.
 
-### D-2.6.0 — One source of prices: the Paresh repository
+### D-2.6.0 — One source of prices: NSE's daily file on Paresh's closes
 
-The owner asked for every price to come from Paresh. Yahoo had left old prices unadjusted for INDIAGLYCO, VEDL, TRENT, SMLMAH and PTC; Paresh's NSE and
+The owner asked for every price to come from Paresh, then for NSE's bhavcopy adjusted by comparing it with Paresh's closes. Paresh's NSE closes are
+used for that comparison, not its Screener closes, which lack about 25 older sessions and one large adjustment (PTC); Paresh checks the two against each other nightly. Yahoo had left old prices unadjusted for INDIAGLYCO, VEDL, TRENT, SMLMAH and PTC; Paresh's NSE and
 Screener files agree with each other on all five. Yahoo's code is removed. Ordinary dividends are no longer added back, so high-dividend stocks and trusts
 rank a little lower than before. On the 24 Dec 2026 close, 24 of 748 action labels and 21 stages changed.
