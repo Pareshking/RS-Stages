@@ -77,11 +77,11 @@ def test_the_import_eviction_race_is_real():
 def test_charts_do_not_use_the_removed_components_api():
     """st.components.v1.html was scheduled for removal after 2026-06-01.
 
-    Both charts render through it, so an upgrade past that removal would take
-    the price chart and the participation trend with it. st.iframe is the
+    The charts render through it, so an upgrade past that removal would take
+    the price, participation and live test charts with it. st.iframe is the
     supported replacement.
     """
     source = APP.read_text()
     assert "components.html(" not in source
     assert "streamlit.components" not in source
-    assert source.count("st.iframe(") == 2
+    assert source.count("st.iframe(") == 3
