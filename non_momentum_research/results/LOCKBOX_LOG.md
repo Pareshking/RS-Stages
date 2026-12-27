@@ -1,0 +1,2 @@
+- 2026-12-27 01:11 UTC: opened for: final test of F2
+- 2026-12-27 01:11 UTC: opened for: post-mortem after the verdict; selects nothing
