@@ -42,7 +42,7 @@ def test_score_uses_nothing_after_its_day_and_needs_a_full_year():
 
 def test_groups_at_their_edges():
     assert [c.zone(v) for v in (0.2501, 0.25, 0.15, 0.1499, 0.05, 0.0499, 0)] == [
-        "Strong climb", "Steady climb", "Steady climb", "Weak climb", "Weak climb", "No climb", "No climb"]
+        "Strong surge", "Steady surge", "Steady surge", "Weak surge", "Weak surge", "No surge", "No surge"]
 
 
 def test_review_weeks():
@@ -111,7 +111,7 @@ def test_portfolio_page_after_it_has_started(tmp_path, monkeypatch):
     data = c.load(tmp_path)
     monkeypatch.setattr(c, "load", lambda: data)
     at = AppTest.from_file(ENTRYPOINT, default_timeout=30)
-    at.query_params["view"] = "Climb portfolio"
+    at.query_params["view"] = "Surge portfolio"
     at.run()
     assert not at.exception
     page = " ".join(m.value for m in at.markdown)

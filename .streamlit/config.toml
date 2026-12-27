@@ -14,6 +14,8 @@
 #
 # Turning the watcher off removes the eviction, and with it the race.
 fileWatcherType = "none"
+# Serves static/ (the Inter typeface), so the site never depends on a font host.
+enableStaticServing = true
 
 [client]
 toolbarMode = "minimal"
@@ -21,14 +23,28 @@ showErrorDetails = "viewer"
 
 [theme]
 base = "light"
-primaryColor = "#111827"
-backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F7F8FA"
-textColor = "#111827"
-borderColor = "#E7E9EE"
+primaryColor = "#14181f"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f5f6f7"
+textColor = "#14181f"
+borderColor = "#dfe2e6"
+linkColor = "#14181f"
 baseRadius = "0.5rem"
 buttonRadius = "0.5rem"
-font = "sans-serif"
-headingFont = "sans-serif"
+font = "Inter, system-ui, sans-serif"
+headingFont = "Inter, system-ui, sans-serif"
 showWidgetBorder = true
 showSidebarBorder = false
+
+[[theme.fontFaces]]
+family = "Inter"
+url = "app/static/inter-latin-wght-normal.woff2"
+weight = "100 900"
+unicodeRange = "U+0-20,U+20-7E,U+A0-FF,U+131,U+152-153,U+2BB-2BC,U+2C6,U+2DA,U+2DC,U+2009,U+2013-2014,U+2018-201A,U+201C-201E,U+2022,U+2026,U+20AC,U+2122,U+2191,U+2193,U+2212"
+
+# Carries the rupee sign.
+[[theme.fontFaces]]
+family = "Inter"
+url = "app/static/inter-latin-ext-wght-normal.woff2"
+weight = "100 900"
+unicodeRange = "U+100-2BA,U+20A0-20AB,U+20AD-20C0"

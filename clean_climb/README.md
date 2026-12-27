@@ -1,4 +1,6 @@
-# Clean Climb
+# Surge
+
+First called Clean Climb; the folder and module keep that name so the daily job is not disturbed.
 
 `rs_stages/climb.py` holds the score and the rules; `scripts/climb_update.py` runs on weekday evenings and writes these files.
 

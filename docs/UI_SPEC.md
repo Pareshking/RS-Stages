@@ -1,19 +1,25 @@
 # RS-Stages UI Specification
 
-**Status:** LOCKED — v3.0
+**Status:** v4.0, 27 December 2026. Replaces the v3.0 design, which copied WealthStar. The owner asked for a new design
+based on the data. What the site measures and publishes did not change.
 
-The UI is a quantitative research product.
+The UI is a quantitative research product. Compared with screener.in and TradingView's India pages before it was drawn:
+few top-level sections, a stock search on every page, company names beside symbols, readable type.
 
-**WealthStar (`https://wealthstar.bodhi.study/`) is the design source, not a loose inspiration.** Where the reference has a component that solves a problem well, replicate that component rather than inventing an alternative. What is replicated is the *visual and interaction system*:
+## Design system
 
-- the design tokens (`--page`, `--card`, `--ink`, `--sub`, `--faint`, `--rule`, `--edge`, `--track`, `--up-bg`, `--down-bg`, `--blue-bg`, `--amber-bg`, `--slip-bg`, `--bar-bg`) and their values;
-- the type scale, Plus Jakarta Sans, and tabular-numeral alignment on every figure;
-- the dense table row: 30px avatar tile, symbol over industry, number-over-rank-bar, status dot with label, chip, right-aligned numerics, inline sparkline, 52-week range track;
-- the shelf/card/stat-card language, the stacked segmented posture bar, the ranked industry row;
-- the pill filter rows and the sticky pill navigation;
-- the motion set: row hover-lift, bar grow-in, row fade-in, all disabled under `prefers-reduced-motion`.
+- **One typeface**: Inter, served from `static/`, tabular figures everywhere. Sizes in `rem`.
+- **White page, ink for structure.** Controls, headings and size bars are black or grey. No tinted cards or shadows.
+- **Colour only carries meaning**: a Stage, a gain or loss, an Action. It never stands alone; a word, sign or tick is beside it.
+- **Stage colours**: Stage 1 `#4a63c9`, Stage 2 `#12805c`, Stage 3 `#eaa800`, Stage 4 `#cf4337`. Checked for colour-blind
+  separation. Chart lines use `charts.SERIES` in fixed order.
+- **One scale per plot.** Two measures get two panels, never two axes. The legend shows values and follows the pointer.
+- **Tables**: the stock name stays in view when a table scrolls sideways; phones show fewer columns.
+- **Say the finding first.** A page opens with what the data says, in plain words. Terms are explained in the Guide.
+- Industries with fewer than 5 stocks are not ranked beside the others.
+- Tokens live in `rs_stages/ui/theme.py`, components in `rs_stages/ui/components.py`. Add there, not in `app.py`.
 
-What remains entirely ours: the universe, the NSE `Industry` classification, the Stage vocabulary, the RS bands, the nine-label Action framework, the column set, every guide condition and all terminology. The reference's "Setup" column maps to our **Action** column; its "Sector" tab maps to our **Industries** tab.
+What stays ours: the universe, the NSE `Industry` classification, the Stage vocabulary, the RS bands, the nine-label Action framework.
 
 There is no F&O/Positioning tab: the repository has no derivatives data and `docs/LOCKED_SPEC.md` section 2 forbids F&O filtering. That tab is omitted rather than filled with an invented substitute.
 
@@ -36,16 +42,22 @@ There is no F&O/Positioning tab: the repository has no derivatives data and `doc
 
 ## Navigation
 
-Eight views, driven by a pill navigation and addressable by query parameter (`?view=Screener&industry=Banks`, `?view=Stock&symbol=TCS`) so every row, chip and industry name is a working link into the relevant view.
+Five sections, a second row of pages where a section has more than one, and a stock search. The address carries the page and its
+filters (`?view=Screener&industry=Healthcare`, `?view=Stock&symbol=TCS`). Older addresses must keep working.
 
-1. **Dashboard** — the briefing: regime, stage breadth, Action distribution, leading industries, what changed since the previous completed session, and where names sit today. Briefing and Screener are separate views; the briefing belongs to the Dashboard.
-2. **Setups** — the pre-breakout view: names whose evidence says a move may be near but has not happened. Trend-template passes, relative strength leading price, contracting bases on drying volume, and Stage 1 names showing readiness. This view exists because every other view describes what a stock *is*; this one describes what it may be about to do, and that distinction must stay visible in the copy.
-3. **Screener** — the full validated universe as a dense sortable table, with Industry, Stage, RS, setup evidence and Action as the final decision column. Filters for search, Industry, Stage, Action, RS band and liquidity; paginated.
-4. **Industries** — ranked industry leadership by median RS, with participation share and median 3-month return. Industry is the NSE constituent field, never remapped.
-5. **Market** — participation: regime band, share above the 30-week and 10-week lines, 52-week-high proximity, stage posture, and the participation trend from the published breadth history.
-6. **Movers** — day-over-day structural transitions between the current and previous published snapshots, plus the largest RS rank changes. No fabricated daily-change series.
-7. **Stock** — company header, Action with its exact reason, price chart with the 10- and 30-week lines, calendar-month returns, 52-week range, trend-health checklist, extension and structural risk, and the complete evidence table.
-8. **Methodology** — formulas, source attribution, information boundary and the full nine-label Action framework.
+| Section | Page (`view`) | Answers |
+| --- | --- | --- |
+| Today | `Dashboard` | Is the market healthy, which BUY stocks are strongest, what changed? |
+| Stocks | All stocks (`Screener`) | The full list, with filters and three column sets. Action is the last column. |
+| | `Setups` | Lists whose pattern may come before a move. |
+| Market | Overview (`Market`) | How many stocks take part, and how that moved. |
+| | `Industries` | Industries by median RS. |
+| | What changed (`Movers`) | Stocks that crossed a line between the last two closes, one kind at a time. |
+| Portfolios | `Surge portfolio` | The 20-stock paper portfolio picked by surge score. |
+| | Surge scores (`Surge`) | Every stock's score. |
+| | `Live test` | Six fixed lists followed for a year. |
+| Guide | `Methodology` | What the numbers mean, how far to trust them, every formula. |
+| (search, or any stock name) | `Stock` | One stock. |
 
 ## Action framework
 
@@ -118,9 +130,9 @@ UI filters are presentation-only and must never recompute the RS ranking univers
 
 ## v2.2 — the Setups view and pre-breakout presentation
 
-### Why this view is second in the navigation
+### Why this view exists
 
-Setups sits immediately after the Dashboard because it answers the question the
+Setups sits beside the full list because it answers the question the
 rest of the terminal cannot: not what a stock is, but whether its structure says
 a move may be near. Everything in it is anticipatory and must be worded as such.
 No copy in this view may assert that a move will happen.
@@ -132,7 +144,7 @@ Each section is one published condition, named for its source and section:
 1. **Trend template** — all eight criteria satisfied (§5.1).
 2. **RS leading price** — relative strength at a 52-week high while price is
    still meaningfully below its own (§4.1). The ordering is the signal.
-3. **Coiling** — contracting range on drying volume within a Stage 2 base
+3. **Contracting base** — contracting range on drying volume within a Stage 2 base
    (§10.5).
 4. **Stage 1 readiness** — a count in [0, 5] over stocks coming out of a decline. Its text must say that
    high counts did not lead to better returns in the tests. The section
@@ -151,7 +163,7 @@ view must not imply a ranking between them.
 
 What does rank is how many a name satisfies at once. Every row therefore carries
 an **evidence count** over the four conditions, a **Stacked (2+)** section
-selects the names carrying more than one, and evidence is the default sort.
+selects the names carrying more than one, and "Most conditions met" is a sort. The default sort is RS, which the table shows.
 Without it each condition is a separate list and the reader has no way to see
 that a name appears on several — which is the one thing the four lists jointly
 know and none of them can say alone.
@@ -162,14 +174,14 @@ enters the snapshot and no Action reads it.
 
 ### Screener presets
 
-Five one-click screens, each a composition of already-published fields in the
+One-click lists, each a composition of already-published fields in the
 source books' terms. A preset may **never** introduce a rule that does not
 already exist as a published field:
 
-`Buy candidates`, `Coiling`, `RS leading price`, `Template pass`, `Exit now`.
+`BUY`, `SELL`, `Tightening range`, `RS leading price`, `Trend template`.
 
-Each carries a one-line description naming the section it composes. `Template
-pass` must additionally state that its thresholds are provisional.
+Each carries a one-line description saying what it holds. `Trend
+template` must additionally state that its thresholds are provisional.
 
 ### Provisional thresholds must stay labelled
 

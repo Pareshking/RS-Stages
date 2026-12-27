@@ -721,3 +721,16 @@ Until the first audit after the merge, the site keeps the old snapshot's labels 
 
 The owner's setup (52-week mark, 10-week base, back over the 100- and 200-day averages, held one or three months) was tested in 1,080
 versions and passed in none (`docs/research/REVERSAL_TEST_RESULTS_2026-12-27.md`). It is not added to the site.
+
+### D-2.5.0 — New design, and "Climb" becomes "Surge"
+
+The owner called the site old, cluttered and wrong in places, and asked for a new design. Calculations and published data are unchanged,
+except that the share above the 10-week line is now taken over stocks that have one. `docs/UI_SPEC.md` v4.0 replaces the WealthStar design source.
+
+Mistakes corrected on the way: two typefaces mixed, marks drawn in an undefined colour, colour names printed as text, "above the 30-week line"
+said of stocks below it, 748 stocks said to have a stage when 741 do, one-company industries ranked as leaders, two scales on one plot,
+and Setups described as stocks that had not moved. `tests/test_site_wording.py` guards them.
+
+Clean Climb is renamed Surge at the owner's request. The module `climb.py` and folder `clean_climb/` keep their names; old addresses redirect.
+
+The site itself is also named Surge, with "By Paresh Patel" beneath it. The repository, package and published file names stay RS-Stages.

@@ -55,7 +55,7 @@ The ₹5 crore 20-session average value threshold remains an optional UI/screene
 
 ## 11. Research Platform UI
 
-The production UI is structured as Dashboard, Setups, Screener, Industries, Market, Movers, Stock and Methodology. The Screener ends with the Action column. Stock pages expose the Action reason, evidence checklist, calculation detail and an interactive TradingView Lightweight Charts price/30W-MA view driven by repository data.
+The production UI has five sections: Today, Stocks, Market, Portfolios and Guide (see `docs/UI_SPEC.md`). The Screener ends with the Action column. Stock pages expose the Action reason, evidence checklist, calculation detail and an interactive TradingView Lightweight Charts price/30W-MA view driven by repository data.
 
 ## 12. Validation
 

@@ -78,10 +78,17 @@ def test_charts_do_not_use_the_removed_components_api():
     """st.components.v1.html was scheduled for removal after 2026-06-01.
 
     The charts render through it, so an upgrade past that removal would take
-    the price, participation, live test and Climb portfolio charts with it. st.iframe is the
+    the price, participation, live test and Surge portfolio charts with it. st.iframe is the
     supported replacement.
     """
     source = APP.read_text()
     assert "components.html(" not in source
     assert "streamlit.components" not in source
-    assert source.count("st.iframe(") == 4
+    assert source.count("st.iframe(") == 1  # one drawing function, used by every chart
+
+
+def test_the_typeface_is_served_by_the_app_itself():
+    config = tomllib.loads(CONFIG.read_text())
+    assert config["server"]["enableStaticServing"] is True
+    for face in config["theme"]["fontFaces"]:
+        assert (ROOT / face["url"].removeprefix("app/")).exists()

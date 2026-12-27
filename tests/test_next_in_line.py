@@ -64,10 +64,10 @@ def test_the_section_tells_its_rule_and_its_faults():
 
 def test_filters_do_not_renumber_the_places():
     at = _open()
-    toggle = [t for t in at.toggle if t.label == "Liquid only"][0]
+    toggle = [t for t in at.toggle if t.key == "setups_liquid"][0]
     toggle.set_value(False).run()
     whole = " ".join(m.value for m in at.markdown)
-    toggle = [t for t in at.toggle if t.label == "Liquid only"][0]
+    toggle = [t for t in at.toggle if t.key == "setups_liquid"][0]
     toggle.set_value(True).run()
     assert not at.exception
     assert "RS place" in whole
@@ -75,7 +75,7 @@ def test_filters_do_not_renumber_the_places():
     assert next_in_line(published)["RS_Place"].between(21, 90).all()
 
 
-@pytest.mark.parametrize("sort", ["Closest to pivot", "RS (high to low)"])
+@pytest.mark.parametrize("sort", ["Closest to breakout", "RS (high to low)"])
 def test_other_sorts_still_work(sort):
     at = _open()
     [s for s in at.selectbox if s.label == "Sort by"][0].set_value(sort).run()

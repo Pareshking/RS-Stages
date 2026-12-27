@@ -1,11 +1,6 @@
-"""HTML component builders for the RS-Stages terminal.
+"""HTML component builders for the RS-Stages site.
 
-Each function returns a self-contained HTML fragment. The component geometry —
-the avatar-tile row, the rank-bar cell, the 52-week range track, the stacked
-posture bar, the shelf list and the stat card — is adopted from the WealthStar
-reference terminal, which is the design source for this project. The data poured
-into them is entirely ours.
-
+Each function returns a self-contained HTML fragment styled by ``theme.CSS``.
 Every value that originates in data is escaped before it reaches the markup.
 Components never invent a value: an unavailable number renders as an em dash.
 """
@@ -13,6 +8,7 @@ from __future__ import annotations
 
 import html
 import math
+import re
 from urllib.parse import quote
 from typing import Any, Iterable, Sequence
 
@@ -27,7 +23,6 @@ from .theme import (
     fmt_price,
     fmt_return,
     fmt_rs,
-    initials,
     signed_color,
     stage_color,
     stage_display,
@@ -92,38 +87,35 @@ def sparkline(values: Sequence[float], width: int = 84, height: int = 26) -> str
     )
 
 
-def range_track(low: Any, close: Any, high: Any, width: int | None = 96, caps: bool = True) -> str:
+def range_track(low: Any, close: Any, high: Any) -> str:
     """52-week range with the close positioned inside it.
 
-    ``width=None`` lets the track fill its container, for the wider stock-page
-    variant. Returns an em dash when the range cannot be bounded, rather than
-    drawing a dot at an arbitrary position.
+    Returns an em dash when the range cannot be bounded, rather than drawing a
+    dot at an arbitrary position.
     """
     low_v, close_v, high_v = to_float(low), to_float(close), to_float(high)
     if not all(math.isfinite(v) for v in (low_v, close_v, high_v)) or high_v <= low_v:
-        return f'<span style="color:var(--faint)">{DASH}</span>'
+        return f'<span class="dim">{DASH}</span>'
     position = min(100.0, max(0.0, (close_v - low_v) / (high_v - low_v) * 100.0))
-    sizing = f"width:{width}px" if width else "flex:1"
-    cap_left = '<span class="ws-range-cap">L</span>' if caps else ""
-    cap_right = '<span class="ws-range-cap">H</span>' if caps else ""
     return (
-        f'<span class="ws-range" style="{sizing}">{cap_left}'
-        f'<span class="ws-range-track">'
-        f'<span class="ws-range-dot" style="left:{position:.2f}%"></span></span>'
-        f"{cap_right}</span>"
+        f'<span class="ws-range" title="Low {fmt_price(low_v)}, high {fmt_price(high_v)}">'
+        f'<span class="ws-range-track"><span class="ws-range-dot" style="left:{position:.2f}%"></span></span></span>'
     )
 
 
 def rs_cell(rs: Any) -> str:
-    """RS number over a proportional rank bar."""
+    """RS number beside a proportional bar."""
     value = to_float(rs)
     if not math.isfinite(value):
-        return f'<span style="color:var(--faint)">{DASH}</span>'
-    color = stage_color("Stage 2") if value >= 80 else ("#2D6CDF" if value >= 50 else "#9aa1ac")
-    return (
-        f'<span class="ws-rs num">{fmt_rs(value)}</span>'
-        f'<span class="ws-rs-bar bar-grow" style="width:{min(100.0, value):.0f}%;background:{color}"></span>'
-    )
+        return f'<span class="dim">{DASH}</span>'
+    return f'<span class="ws-rs num"><i><i style="width:{min(100.0, value):.0f}%"></i></i>{fmt_rs(value)}</span>'
+
+
+def signed(text: str, value: Any) -> str:
+    """A figure coloured by its sign. The sign is in the text too, never in colour alone."""
+    value = to_float(value)
+    tone = "" if not math.isfinite(value) or not re.search("[1-9]", str(text)) else (" up" if value > 0 else " down")
+    return f'<span class="num{tone}">{esc(text)}</span>'
 
 
 def action_chip(action: Any) -> str:
@@ -139,23 +131,20 @@ def stage_cell(stage: Any) -> str:
     return f'<span class="ws-stage">{dot(stage_color(stage))}{esc(stage_display(stage))}</span>'
 
 
-def symbol_cell(symbol: Any, subtitle: Any, stage: Any) -> str:
-    """Avatar tile plus symbol and industry, linking into the Stock view."""
-    color = stage_color(stage)
+def symbol_cell(symbol: Any, company: Any = None) -> str:
+    """Symbol over company name, linking to the stock's page."""
+    name = "" if company is None or str(company) == "nan" else str(company)
+    name_html = f'<span class="co" title="{esc(name)}">{esc(name)}</span>' if name else ""
     return (
-        f'<a class="ws-sym-cell" target="_self" href="{stock_href(symbol)}">'
-        f'<span class="ws-tile" style="background:{color}14;color:{color}">{esc(initials(symbol))}</span>'
-        f'<span style="display:flex;flex-direction:column;min-width:0">'
-        f'<span class="ws-sym">{esc(symbol)}</span>'
-        f'<span class="ws-sym-sub col-hide-sm">{esc(subtitle) if subtitle and str(subtitle) != "nan" else ""}</span>'
-        f"</span></a>"
+        f'<a class="ws-name" target="_self" href="{stock_href(symbol)}">'
+        f'<span class="sym">{esc(symbol)}</span>{name_html}</a>'
     )
 
 
 def pill_link(symbol: Any, meta: Any = None) -> str:
-    meta_html = f'<span class="meta num">{esc(meta)}</span>' if meta not in (None, "") else ""
+    meta_html = f'<span class="meta">{esc(meta)}</span>' if meta not in (None, "") else ""
     return (
-        f'<a class="ws-pill-link pop" target="_self" href="{stock_href(symbol)}">'
+        f'<a class="ws-pill-link" target="_self" href="{stock_href(symbol)}">'
         f'<span class="sym">{esc(symbol)}</span>{meta_html}</a>'
     )
 
@@ -170,19 +159,22 @@ def pill_row(items: Iterable[tuple[Any, Any]], empty: str = "Nothing in this gro
 # --- cards and shelves ------------------------------------------------------
 
 
-def card(inner: str, extra_class: str = "", style: str = "") -> str:
-    classes = f"ws-card {extra_class}".strip()
-    style_attr = f' style="{style}"' if style else ""
-    return f'<div class="{classes}"{style_attr}>{inner}</div>'
+def card(inner: str) -> str:
+    return f'<div class="ws-card">{inner}</div>'
 
 
-def stat_card(label: str, value: str, suffix: str = "", note: str = "", color: str = "var(--ink)") -> str:
+def section_title(title: str, link: str = "", href: str = "") -> str:
+    link_html = f'<a class="ws-more" target="_self" href="{href}">{esc(link)}</a>' if link else ""
+    return f'<div class="ws-h2-row"><h2 class="ws-h2">{esc(title)}</h2>{link_html}</div>'
+
+
+def stat_card(label: str, value: str, suffix: str = "", note: str = "", tone: str = "", swatch: str = "") -> str:
+    """One headline figure. ``tone`` is "up", "down" or ""; ``swatch`` ties it to a chart line."""
     suffix_html = f"<small>{esc(suffix)}</small>" if suffix else ""
-    note_html = f'<div class="ws-stat-note num">{esc(note)}</div>' if note else ""
+    note_html = f'<div class="ws-stat-note">{esc(note)}</div>' if note else ""
     return (
-        f'<div class="ws-stat lift"><div class="ws-stat-label">{esc(label)}</div>'
-        f'<div class="ws-stat-value num" style="color:{color}">{esc(value)}{suffix_html}</div>'
-        f"{note_html}</div>"
+        f'<div><div class="ws-stat-label">{dot(swatch) if swatch else ""}{esc(label)}</div>'
+        f'<div class="ws-stat-value {tone}">{esc(value)}{suffix_html}</div>{note_html}</div>'
     )
 
 
@@ -190,98 +182,80 @@ def stat_row(cards: Iterable[str]) -> str:
     return f'<div class="ws-stat-row">{"".join(cards)}</div>'
 
 
-def posture_bar(stage_counts: dict[str, int], title: str = "Stage posture") -> str:
-    """Legend plus a stacked bar of the four locked Stages.
+def fact_grid(items: Iterable[tuple[str, str]]) -> str:
+    """Compact label / value pairs in columns. Values are ready HTML."""
+    return '<div class="ws-facts">' + "".join(
+        f"<div><span>{esc(label)}</span><span class=\"num\">{value}</span></div>" for label, value in items
+    ) + "</div>"
 
-    Widths are shares of the classified universe; stocks whose Stage could not
-    be classified are excluded from the bar and from its denominator.
+
+#: What each Stage means, in the order a trend passes through them.
+STAGE_MEANING = {
+    "Stage 2": "above a rising 30-week line",
+    "Stage 3": "was rising, now stalling",
+    "Stage 4": "below a falling 30-week line",
+    "Stage 1": "was falling, now steadying",
+}
+
+
+def stage_bar(stage_counts: dict[str, int], links: bool = True) -> str:
+    """The four Stages as one bar, each part sized by its number of stocks.
+
+    Widths are shares of the stocks that have a Stage; callers say in words how
+    many do not.
     """
-    order = ["Stage 2", "Stage 3", "Stage 4", "Stage 1"]
-    total = sum(int(stage_counts.get(key, 0)) for key in order)
-    legend = "".join(
-        f'<span class="item">{dot(stage_color(key))}{esc(stage_display(key).split(" · ")[1])}'
-        f'<b class="num">{int(stage_counts.get(key, 0)):,}</b></span>'
-        for key in order
-    )
+    total = sum(int(stage_counts.get(key, 0)) for key in STAGE_MEANING)
     if total <= 0:
-        segments = '<div style="width:100%;background:var(--track)"></div>'
-    else:
-        segments = "".join(
-            f'<div class="bar-grow" style="width:{int(stage_counts.get(key, 0)) / total * 100:.4f}%;'
-            f'background:{stage_color(key)}"></div>'
-            for key in order
+        return missing_notice("No stages yet", "No stock in this group has enough history.")
+    parts, keys = [], []
+    for key, meaning in STAGE_MEANING.items():
+        count = int(stage_counts.get(key, 0))
+        share = count / total * 100
+        if count:
+            inside = f"{share:.0f}%" if share >= 8 else ""
+            ink = "color:var(--ink);" if key == "Stage 3" else ""
+            parts.append(
+                f'<div style="flex:{count} 1 0"><div class="fill" style="{ink}background:{stage_color(key)}">{inside}</div></div>'
+            )
+        inner = f"<b>{dot(stage_color(key))}{esc(stage_display(key).split(' · ')[1])} {count:,}</b>{esc(meaning)}"
+        keys.append(
+            f'<a target="_self" href="{query_href(view="Screener", stage=key)}">{inner}</a>' if links else f"<div>{inner}</div>"
         )
-    return (
-        f'<div style="display:flex;align-items:center;justify-content:space-between;'
-        f'flex-wrap:wrap;gap:8px;margin-bottom:2px">'
-        f'<span style="font-size:12.5px;font-weight:600;color:var(--sub)">{esc(title)}</span>'
-        f'<span class="ws-legend">{legend}</span></div>'
-        f'<div class="ws-segbar">{segments}</div>'
+    return f'<div class="ws-stages" aria-hidden="true">{"".join(parts)}</div><div class="ws-stage-key">{"".join(keys)}</div>'
+
+
+def bar_rows(items: Iterable[tuple[str, float, str]], low: bool = False) -> str:
+    """Ranked bars on a 0-100 scale. Items are (label, value, href)."""
+    return "".join(
+        f'<a class="ws-bar{" low" if low else ""}" target="_self" href="{href}"><span class="sym" title="{esc(label)}">{esc(label)}</span>'
+        f'<span class="t"><i style="width:{min(100.0, max(0.0, value)):.0f}%"></i></span><span class="v">{value:.0f}</span></a>'
+        for label, value, href in items if math.isfinite(value)
     )
 
 
-def shelf(
-    label: str,
-    count: int,
-    color: str,
-    items: Iterable[tuple[Any, Any]],
-    limit: int = 12,
-    more_href: str = "",
-) -> str:
-    """One 'what changed' row: label, count badge, and member pills.
-
-    When the group is larger than the row can hold, the overflow is stated
-    rather than silently dropped, with a link to where the rest lives.
-    """
-    all_items = list(items)
-    members = all_items[:limit]
-    pills = "".join(pill_link(symbol, meta) for symbol, meta in members)
-    hidden = len(all_items) - len(members)
-    if hidden > 0:
-        target = f' href="{more_href}"' if more_href else ""
-        tag = "a" if more_href else "span"
-        pills += (
-            f'<{tag} class="ws-pill-link pop" target="_self"{target} '
-            f'style="color:var(--sub)"><span class="sym">+{hidden} more</span></{tag}>'
-        )
-    return (
-        f'<div class="ws-shelf">'
-        f'<span class="ws-shelf-label" style="color:{color}">{esc(label)}</span>'
-        f'<span class="ws-shelf-count num" style="color:{color};background:{color}18">{int(count)}</span>'
-        f'<div class="ws-chips" style="flex:1 1 200px;min-width:0">{pills}</div></div>'
-    )
+def change_row(label: str, count: int, items: Iterable[Any], limit: int = 5) -> str:
+    """One 'what changed' line: how many, what, and the first few stocks."""
+    items = list(items)
+    names = "".join(f'<a target="_self" href="{stock_href(s)}"><span class="sym">{esc(s)}</span></a>' for s in items[:limit])
+    more = f"and {len(items) - limit} more" if len(items) > limit else ""
+    return f'<div class="ws-change"><span class="n">{count}</span><span class="l">{esc(label)}</span><span class="s">{names}{more}</span></div>'
 
 
 def checklist(items: Sequence[tuple[str, bool]]) -> str:
     """Evidence checklist with a pass/fail mark per condition."""
-    rows = []
-    for label, passed in items:
-        color, background = (POSITIVE, "var(--up-bg)") if passed else (NEGATIVE, "var(--down-bg)")
-        mark = "✓" if passed else "✕"
-        rows.append(
-            f'<div class="ws-check">'
-            f'<span class="ws-check-mark" style="background:{background};color:{color}">{mark}</span>'
-            f'<span>{esc(label)}</span></div>'
-        )
-    return "".join(rows)
-
-
-def kv_grid(items: Sequence[tuple[str, str, str, str]]) -> str:
-    """Grid of label / value / note tiles. Items are (label, value, note, colour)."""
-    tiles = "".join(
-        f'<div><div class="ws-kv-label">{esc(label)}</div>'
-        f'<div class="ws-kv-value num" style="color:{color}">{esc(value)}</div>'
-        f'<div class="ws-kv-note">{esc(note)}</div></div>'
-        for label, value, note, color in items
+    return "".join(
+        f'<div class="ws-check{"" if passed else " off"}"><span class="ws-check-mark {"up" if passed else "down"}" '
+        f'role="img" aria-label="{"met" if passed else "not met"}">{"✓" if passed else "✕"}</span>'
+        f"<span>{esc(label)}</span></div>"
+        for label, passed in items
     )
-    return f'<div class="ws-kv">{tiles}</div>'
 
 
 #: Tone for a boolean condition. "good" means True is favourable evidence,
 #: "warn" means True is a caution, "neutral" means True carries no valence.
 STATE_TONES = {
     "good": (POSITIVE, "var(--up-bg)"),
-    "warn": ("#B5781A", "var(--amber-bg)"),
+    "warn": ("#8a5800", "var(--amber-bg)"),
     "bad": (NEGATIVE, "var(--down-bg)"),
     "neutral": ("var(--sub)", "var(--track)"),
 }
@@ -320,64 +294,12 @@ def evidence_grid(cards: Iterable[str]) -> str:
     return f'<div class="ws-ev-grid">{"".join(cards)}</div>'
 
 
-#: Status marks for the threshold table, in the guide's own vocabulary.
-STATUS_MARKS = {
-    "met": ("✓", POSITIVE, "var(--up-bg)"),
-    "unmet": ("✕", NEGATIVE, "var(--down-bg)"),
-    "caution": ("■", "#B5781A", "var(--amber-bg)"),
-    "neutral": ("·", "var(--sub)", "var(--track)"),
-}
-
-
-def signal_line(label: str, value: str, tone: str = "neutral") -> str:
-    """One line of the Signal Card: what the measure is, and what it reads."""
-    color = {"good": POSITIVE, "warn": "#B5781A", "bad": NEGATIVE}.get(tone, "var(--ink)")
-    return (
-        f'<div class="ws-sigline"><span class="ws-sigline-label">{esc(label)}</span>'
-        f'<span class="ws-sigline-value" style="color:{color}">{esc(value)}</span></div>'
-    )
-
-
 def signal_note(kind: str, text: str) -> str:
     """A WAIT / conflict / caution note. Absent notes render nothing at all."""
     if not text:
         return ""
-    palette = {
-        "wait": ("#B5781A", "var(--amber-bg)", "Waiting on"),
-        "conflict": ("#2D6CDF", "var(--blue-bg)", "Conflict"),
-        "caution": ("#C2562F", "var(--slip-bg)", "Caution"),
-        "source": ("var(--sub)", "var(--track)", "Source"),
-    }
-    color, background, title = palette[kind]
-    return (
-        f'<div class="ws-signote" style="background:{background};border-color:{color}33">'
-        f'<span class="ws-signote-title" style="color:{color}">{title}</span>'
-        f'<span class="ws-signote-body">{esc(text)}</span></div>'
-    )
-
-
-def threshold_table(rows: Sequence[Any]) -> str:
-    """The guide's Signal / Value / Threshold / Status table, as boxes."""
-    body = "".join(
-        (
-            lambda mark: (
-                f'<div class="ws-thr">'
-                f'<div class="ws-thr-signal">{esc(r.signal)}'
-                f'<div class="ws-thr-note">{esc(r.note)}</div></div>'
-                f'<div class="ws-thr-value num">{esc(r.value)}</div>'
-                f'<div class="ws-thr-rule">{esc(r.threshold)}</div>'
-                f'<div class="ws-thr-status"><span class="ws-state" '
-                f'style="background:{mark[2]};color:{mark[1]}">{mark[0]}</span></div></div>'
-            )
-        )(STATUS_MARKS.get(r.status, STATUS_MARKS["neutral"]))
-        for r in rows
-    )
-    head = (
-        '<div class="ws-thr ws-thr-head"><div class="ws-thr-signal">Signal</div>'
-        '<div class="ws-thr-value">Value</div><div class="ws-thr-rule">Threshold</div>'
-        '<div class="ws-thr-status">Met</div></div>'
-    )
-    return card(head + body, style="padding:6px 16px 10px")
+    title, tone = {"wait": ("Waiting for", "warn"), "conflict": ("Signals disagree", ""), "caution": ("Caution", "warn")}[kind]
+    return f'<div class="ws-signote"><b class="{tone}">{title}</b>{esc(text)}</div>'
 
 
 def missing_notice(title: str, detail: str) -> str:
@@ -387,39 +309,44 @@ def missing_notice(title: str, detail: str) -> str:
 
 # --- the dense screener table ----------------------------------------------
 
-#: Column key -> (header label, alignment, hide-on-mobile)
+#: Column key -> (header, right-aligned, hidden on a phone, what it means)
 SCREENER_COLUMNS = {
-    "symbol": ("Stock", "left", False),
-    "trend": ("3M trend", "left", True),
-    "rs": ("RS", "left", False),
-    "stage": ("Stage", "left", False),
-    "action": ("Action", "left", False),
-    "ud": ("U/D", "right", True),
-    "ext": ("Ext %", "right", True),
-    "range": ("52W range", "left", True),
-    "r3m": ("3M", "right", True),
-    # --- v2.2 pre-breakout structure ---
-    "evidence": ("Evidence", "left", False),
-    "rsline": ("RS line", "left", False),
-    "contraction": ("Contraction", "right", True),
-    "dryup": ("Vol dry-up", "right", True),
-    "pivot": ("To pivot", "right", False),
-    "template": ("Template", "right", True),
-    "readiness": ("Readiness", "right", False),
-    "place": ("RS place", "right", False),
-    "atr": ("ATR %", "right", True),
+    "symbol": ("Stock", False, False, ""),
+    "price": ("Price", True, True, "Last close"),
+    "day": ("1 day", True, True, "Change from the close before"),
+    "trend": ("3 months", False, True, "Closing prices over the last 63 sessions"),
+    "r3m": ("3M", True, False, "Return over 3 calendar months"),
+    "r12m": ("1Y", True, True, "Return over 12 calendar months"),
+    "rs": ("RS", False, False, "Relative strength: 99 is stronger than almost every other stock, 1 weaker"),
+    "range": ("52-week range", False, True, "Where the price sits between its 52-week low and high"),
+    "industry": ("Industry", False, True, "NSE's own industry field"),
+    "stage": ("Stage", False, True, "Where the price sits against its 30-week line"),
+    "ext": ("From 30-week line", True, True, "How far the price is above or below its 30-week line. Amber beyond +20%"),
+    "ud": ("Up/down volume", True, True, "Volume on rising days over volume on falling days, 50 sessions. Above 1.3 is buying, below 0.7 selling"),
+    "volume": ("Volume", True, True, "Last session's volume against the average of the 50 before"),
+    "slope": ("Line slope", True, True, "Change in the 30-week line over 10 sessions"),
+    "evidence": ("Conditions met", False, False, "How many of the four setup conditions the stock meets"),
+    "rsline": ("RS line", False, True, "Price against the Nifty 500. \u201cLeading\u201d: the line is at a 52-week high before the price is"),
+    "contraction": ("Range now", True, True, "Size of recent price swings against the start of the base. 0.60\u00d7 or less is tight"),
+    "dryup": ("Volume now", True, True, "Last 10 sessions against the 50 before. 0.80\u00d7 or less is quiet"),
+    "pivot": ("To breakout", True, False, "Distance up to the highest high of the last 50 sessions"),
+    "template": ("Template", True, True, "Minervini's trend template: conditions met out of 8"),
+    "readiness": ("Readiness", False, False, "Stage 1 stocks only: conditions met out of 5"),
+    "place": ("RS place", True, False, "Rank by RS among stocks near their 52-week high"),
+    "action": ("Action", False, False, "The label the rules give. See Guide"),
 }
+DEFAULT_COLUMNS = ("symbol", "price", "day", "trend", "r3m", "r12m", "rs", "range", "stage", "action")
+TREND_COLUMNS = ("symbol", "price", "rs", "ext", "slope", "volume", "ud", "range", "stage", "action")
+PATTERN_COLUMNS = ("symbol", "price", "rs", "rsline", "contraction", "dryup", "pivot", "template", "stage", "action")
 
-#: The pre-breakout view's columns. Deliberately omits Action: §11 assigns every
-#: Stage 1 stock the same label, so showing it beside a readiness ranking would
-#: imply the label were varying with the score. It is not.
-SETUP_COLUMNS = (
-    "symbol", "evidence", "trend", "rs", "stage",
-    "rsline", "contraction", "dryup", "pivot", "readiness",
-)
-
+#: The setup lists. They omit Action: §11 assigns every Stage 1 stock the same
+#: label, so showing it beside a readiness ranking would imply the label were
+#: varying with the score. It is not.
+SETUP_COLUMNS = ("symbol", "price", "trend", "rs", "rsline", "contraction", "dryup", "pivot", "stage")
+READY_COLUMNS = ("symbol", "price", "trend", "rs", "readiness", "contraction", "dryup", "pivot")
+STACKED_COLUMNS = ("symbol", "price", "trend", "rs", "evidence", "contraction", "dryup", "pivot", "stage")
 #: The Next in line list. Action is shown because the list and the label can disagree.
-NEXT_COLUMNS = ("symbol", "place", "trend", "rs", "stage", "ext", "pivot", "action")
+NEXT_COLUMNS = ("symbol", "place", "price", "trend", "rs", "ext", "pivot", "stage", "action")
 
 #: The four published pre-breakout conditions, in the order the Setups view
 #: lists them. Evidence is how many a stock satisfies at once.
@@ -431,116 +358,100 @@ SETUP_CONDITIONS = (
 )
 
 
-def _cell(key: str, row: pd.Series, trend: Sequence[float] | None) -> str:
+def _toned(text: str, tone: str = "") -> str:
+    return f'<span class="num {tone}">{text}</span>' if tone else text
+
+
+def _marks(filled: int, total: int, title: str) -> str:
+    marks = "".join(f'<i class="on"></i>' if i < filled else "<i></i>" for i in range(total))
+    return f'<span title="{esc(title)}"><span class="ws-marks" aria-hidden="true">{marks}</span><span class="num">{filled}/{total}</span></span>'
+
+
+def _cell(key: str, row: pd.Series, trend: Sequence[float] | None, day: Any) -> str:
+    missing = f'<span class="dim">{DASH}</span>'
     if key == "symbol":
-        return symbol_cell(row.get("Symbol"), row.get("Industry"), row.get("Stage"))
+        return symbol_cell(row.get("Symbol"), row.get("Company Name"))
+    if key == "industry":
+        return f'<span class="ws-clip" title="{esc(row.get("Industry"))}">{esc(row.get("Industry"))}</span>'
+    if key == "price":
+        return fmt_price(row.get("Close"))
     if key == "trend":
-        return sparkline(trend) if trend is not None else f'<span style="color:var(--faint)">{DASH}</span>'
+        return sparkline(trend) if trend is not None else missing
     if key == "rs":
         return rs_cell(row.get("RS_Score"))
-    if key == "place":
-        value = to_float(row.get("RS_Place"))
-        return DASH if math.isnan(value) else f'<span class="num" style="font-weight:600">{int(value)}</span>'
     if key == "stage":
         return stage_cell(row.get("Stage"))
     if key == "action":
         return action_chip(row.get("Action"))
-    if key == "ud":
-        value = to_float(row.get("U_D"))
-        if math.isnan(value):
-            return f'<span style="color:var(--faint)">{DASH}</span>'
-        text = "∞" if math.isinf(value) else f"{value:.2f}×"
-        color = POSITIVE if value > 1.3 else (NEGATIVE if value < 0.7 else "var(--sub)")
-        return f'<span class="num" style="color:{color};font-weight:600">{text}</span>'
-    if key == "ext":
-        value = to_float(row.get("Ext_Pct"))
-        color = "#B5781A" if math.isfinite(value) and value > 20 else signed_color(value)
-        return f'<span class="num" style="color:{color};font-weight:600">{fmt_pct(value)}</span>'
     if key == "range":
         return range_track(row.get("Low_52W"), row.get("Close"), row.get("High_52W"))
-    if key == "r3m":
-        value = row.get("R3M")
-        return (
-            f'<span class="num" style="color:{signed_color(to_float(value) )};font-weight:600">'
-            f"{fmt_return(value)}</span>"
-        )
-
-    # --- v2.2 ---------------------------------------------------------------
     if key == "rsline":
-        # The divergence is the point, not the ratio's magnitude: a raw
-        # Close/Index number means nothing to a reader on its own.
         if bool(row.get("RS_Line_NH_Before_Price")):
-            return (
-                f'<span style="color:{POSITIVE};font-weight:700">Leading</span>'
-                '<div class="ws-sub">new high before price</div>'
-            )
-        if bool(row.get("RS_Line_At_High")):
-            return '<span style="color:var(--ink);font-weight:600">At high</span>'
-        if math.isnan(to_float(row.get("RS_Line"))):
-            return f'<span style="color:var(--faint)">{DASH}</span>'
-        return '<span style="color:var(--sub)">—</span>'
+            return '<b class="up">Leading</b>'
+        return "At high" if bool(row.get("RS_Line_At_High")) else missing
+
+    field = {
+        "place": "RS_Place", "ud": "U_D", "ext": "Ext_Pct", "r3m": "R3M", "r12m": "R12M", "volume": "Volume_Ratio",
+        "slope": "MA_30W_Slope_10S_Pct", "contraction": "Contraction_Ratio", "dryup": "Volume_DryUp",
+        "pivot": "Pct_To_Pivot", "template": "Trend_Template_Score", "evidence": "Setup_Evidence",
+        "readiness": "Stage1_Readiness",
+    }.get(key)
+    value = to_float(day) if key == "day" else to_float(row.get(field))
+    if math.isnan(value):
+        return missing
+    if key in ("day", "r3m", "r12m"):
+        return signed(fmt_return(value), value)
+    if key == "place":
+        return f"{int(value)}"
+    if key == "ud":
+        return _toned("∞" if math.isinf(value) else f"{value:.2f}×", "up" if value > 1.3 else ("down" if value < 0.7 else ""))
+    if key == "ext":
+        return _toned(fmt_pct(value), "warn") if value > 20 else signed(fmt_pct(value), value)
+    if key == "slope":
+        return signed(fmt_pct(value), value)
+    if key == "volume":
+        return _toned(f"{value:.2f}×", "up" if value > 1.5 else "")
     if key == "contraction":
-        value = to_float(row.get("Contraction_Ratio"))
-        if math.isnan(value):
-            return f'<span style="color:var(--faint)">{DASH}</span>'
-        color = POSITIVE if value <= 0.60 else ("var(--sub)" if value < 1.0 else NEGATIVE)
-        return f'<span class="num" style="color:{color};font-weight:600">{value:.2f}×</span>'
+        return _toned(f"{value:.2f}×", "up" if value <= 0.60 else "")
     if key == "dryup":
-        value = to_float(row.get("Volume_DryUp"))
-        if math.isnan(value):
-            return f'<span style="color:var(--faint)">{DASH}</span>'
-        color = POSITIVE if value <= 0.80 else ("var(--sub)" if value < 1.2 else NEGATIVE)
-        return f'<span class="num" style="color:{color};font-weight:600">{value:.2f}×</span>'
+        return _toned(f"{value:.2f}×", "up" if value <= 0.80 else "")
     if key == "pivot":
-        value = to_float(row.get("Pct_To_Pivot"))
-        if math.isnan(value):
-            return f'<span style="color:var(--faint)">{DASH}</span>'
-        if value < 0:
-            return f'<span class="num" style="color:{POSITIVE};font-weight:600">through</span>'
-        color = POSITIVE if value <= 3.0 else "var(--sub)"
-        return f'<span class="num" style="color:{color};font-weight:600">+{value:.1f}%</span>'
+        return _toned("Through", "up") if value < 0 else _toned(f"+{value:.1f}%", "up" if value <= 3.0 else "")
     if key == "template":
-        value = to_float(row.get("Trend_Template_Score"))
-        if math.isnan(value):
-            return f'<span style="color:var(--faint)">{DASH}</span>'
-        color = POSITIVE if value == 8 else ("var(--ink)" if value >= 6 else "var(--sub)")
-        return f'<span class="num" style="color:{color};font-weight:600">{int(value)}/8</span>'
+        return _toned(f"{int(value)}/8", "up" if value == 8 else "")
     if key == "evidence":
-        value = to_float(row.get("Setup_Evidence"))
-        if math.isnan(value):
-            return f'<span style="color:var(--faint)">{DASH}</span>'
-        filled = int(value)
-        # Bars rather than the readiness dots: both are counts and they sit in
-        # the same row, so they must not be mistaken for one another.
-        bars = "".join(
-            f'<span style="display:inline-block;width:4px;height:12px;margin-right:2px;'
-            f'border-radius:1px;background:{POSITIVE if i < filled else "var(--line)"}"></span>'
-            for i in range(len(SETUP_CONDITIONS))
-        )
-        color = POSITIVE if filled >= 2 else "var(--sub)"
-        return (
-            f'<span class="num" style="font-weight:600;color:{color}" '
-            f'title="{filled} of {len(SETUP_CONDITIONS)} setup conditions met">'
-            f'{bars} {filled}</span>'
-        )
+        return _marks(int(value), len(SETUP_CONDITIONS), "Setup conditions met")
     if key == "readiness":
-        value = to_float(row.get("Stage1_Readiness"))
-        if math.isnan(value):
-            # Unavailable outside Stage 1, which is not the same as zero.
-            return f'<span style="color:var(--faint)">{DASH}</span>'
-        filled = int(value)
-        dots = "".join(
-            f'<span style="display:inline-block;width:7px;height:7px;border-radius:50%;'
-            f'margin-right:3px;background:{POSITIVE if i < filled else "var(--line)"}"></span>'
-            for i in range(5)
-        )
-        return f'<span class="num" style="font-weight:600">{dots} {filled}/5</span>'
-    if key == "atr":
-        value = to_float(row.get("ATR_Pct"))
-        if math.isnan(value):
-            return f'<span style="color:var(--faint)">{DASH}</span>'
-        return f'<span class="num" style="color:var(--sub);font-weight:600">{value:.1f}%</span>'
-    return DASH
+        return _marks(int(value), 5, "Stage 1 conditions met")
+    return missing
+
+
+def table(columns: Sequence[tuple[str, bool]], rows: Iterable[Sequence[str]], label: str,
+          hide: Sequence[int] = (), help: Sequence[str] = (), active: int | None = None) -> str:
+    """The one table on the site. Columns are (title, right-aligned); cells are ready HTML.
+
+    The first cell of a row is its header and stays put when the table scrolls
+    sideways. ``hide`` lists the columns left out on a phone.
+    """
+    def attrs(i: int, extra: str = "") -> str:
+        names = " ".join(filter(None, ["right" if columns[i][1] else "", "col-hide-sm" if i in hide else "", extra]))
+        return f' class="{names}"' if names else ""
+
+    head = "".join(
+        f'<th scope="col"{attrs(i, "active" if i == active else "")}'
+        + (f' title="{esc(help[i])}"' if len(help) > i and help[i] else "") + f">{esc(title)}</th>"
+        for i, (title, _) in enumerate(columns)
+    )
+    body = "".join(
+        "<tr>" + "".join(
+            f'<th scope="row"{attrs(i)}>{cell}</th>' if i == 0 else f"<td{attrs(i)}>{cell}</td>" for i, cell in enumerate(row)
+        ) + "</tr>"
+        for row in rows
+    )
+    return (
+        f'<div class="ws-scroll" tabindex="0" role="region" aria-label="{esc(label)}"><table class="ws-table">'
+        f"<thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>"
+    )
 
 
 def screener_table(
@@ -548,143 +459,52 @@ def screener_table(
     trends: dict[str, Sequence[float]] | None = None,
     columns: Sequence[str] | None = None,
     sorted_by: str | None = None,
+    days: dict[str, float] | None = None,
+    label: str = "Stocks",
 ) -> str:
-    """Render the dense stock table.
+    """Render a list of stocks.
 
-    ``trends`` maps symbol to a short close series for the sparkline column; a
-    symbol without one shows an em dash rather than a fabricated line.
+    ``trends`` maps symbol to a short close series for the sparkline column and
+    ``days`` to its last one-session return; a symbol without one shows an em
+    dash rather than a fabricated value.
     """
-    keys = list(columns or SCREENER_COLUMNS)
-    header = "".join(
-        '<th class="{cls}">{label}</th>'.format(
-            cls=" ".join(
-                filter(
-                    None,
-                    [
-                        "right" if SCREENER_COLUMNS[k][1] == "right" else "",
-                        "col-hide-sm" if SCREENER_COLUMNS[k][2] else "",
-                        "active" if sorted_by == k else "",
-                    ],
-                )
-            ),
-            label=esc(SCREENER_COLUMNS[k][0]) + (" ▼" if sorted_by == k else ""),
-        )
-        for k in keys
+    if frame.empty:
+        return missing_notice("No stocks match these filters.", "Remove a filter to see more.")
+    keys = list(columns or DEFAULT_COLUMNS)
+    rows = []
+    for _, row in frame.iterrows():
+        symbol = str(row.get("Symbol"))
+        rows.append([_cell(k, row, (trends or {}).get(symbol), (days or {}).get(symbol)) for k in keys])
+    return table(
+        [SCREENER_COLUMNS[k][:2] for k in keys], rows, label,
+        hide=[i for i, k in enumerate(keys) if SCREENER_COLUMNS[k][2]],
+        help=[SCREENER_COLUMNS[k][3] for k in keys],
+        active=keys.index(sorted_by) if sorted_by in keys else None,
     )
-
-    body_rows = []
-    for position, (_, row) in enumerate(frame.iterrows()):
-        trend = (trends or {}).get(str(row.get("Symbol")))
-        cells = "".join(
-            '<td class="{cls}">{html}</td>'.format(
-                cls=" ".join(
-                    filter(
-                        None,
-                        [
-                            "right" if SCREENER_COLUMNS[k][1] == "right" else "",
-                            "col-hide-sm" if SCREENER_COLUMNS[k][2] else "",
-                        ],
-                    )
-                ),
-                html=_cell(k, row, trend),
-            )
-            for k in keys
-        )
-        delay = min(position, 12) * 18
-        body_rows.append(f'<tr class="rfade" style="animation-delay:{delay}ms">{cells}</tr>')
-
-    if not body_rows:
-        return missing_notice(
-            "No stocks match these filters.",
-            "Filters change presentation only — widen them to see more of the same validated snapshot.",
-        )
-    return (
-        '<div class="ws-table-wrap"><div class="ws-scroll"><table class="ws-table">'
-        f"<thead><tr>{header}</tr></thead><tbody>{''.join(body_rows)}</tbody>"
-        "</table></div></div>"
-    )
-
-
-def _plural(count: Any, noun: str) -> str:
-    """'1 stock' / '12 stocks' — a count of one is not written as a plural."""
-    value = to_float(count)
-    if not math.isfinite(value):
-        return f"{DASH} {noun}s"
-    number = int(value)
-    return f"{number:,} {noun}" if number == 1 else f"{number:,} {noun}s"
 
 
 def industry_table(frame: pd.DataFrame) -> str:
-    """Ranked industry rows: rank, name, median-RS bar, participation, 3M."""
-    if frame.empty:
-        return missing_notice(
-            "No industry data in this snapshot.",
-            "Industry is the NSE constituent CSV's Industry field; it is not remapped.",
-        )
-    head = (
-        '<div class="ws-irow-head"><span class="ws-irank">#</span>'
-        '<span class="ws-iname">Industry</span>'
-        '<span class="ws-irs">Strength (median RS)</span>'
-        '<span class="ws-inum col-hide-sm">Partic.</span>'
-        '<span class="ws-inum">3M</span></div>'
-    )
-    rows = []
-    for rank, (_, row) in enumerate(frame.iterrows(), start=1):
-        rs = to_float(row.get("Median_RS"))
-        width = min(100.0, max(0.0, rs)) if math.isfinite(rs) else 0.0
-        color = POSITIVE if rs >= 80 else ("#2D6CDF" if rs >= 50 else "#9aa1ac")
-        participation = to_float(row.get("Participation_Pct"))
-        rows.append(
-            f'<div class="ws-irow">'
-            f'<span class="ws-irank num">{rank}</span>'
-            f'<div class="ws-iname"><a target="_self" '
-            f'href="{query_href(view="Industries", industry=row.get("Industry"))}">'
-            f'{esc(row.get("Industry"))}</a>'
-            f'<div class="sub num">{_plural(to_float(row.get("Stocks")), "stock")}</div></div>'
-            f'<div class="ws-irs"><div class="ws-irs-track col-hide-sm">'
-            f'<div class="ws-irs-fill bar-grow" style="width:{width:.1f}%;background:{color}"></div></div>'
-            f'<span class="ws-irs-value num">{fmt_rs(rs)}</span></div>'
-            f'<span class="ws-inum num col-hide-sm" style="color:var(--sub)">'
-            f'{fmt_pct(participation, digits=0, signed=False)}</span>'
-            f'<span class="ws-inum num" style="color:{signed_color(to_float(row.get("Median_R3M")))};font-weight:600">'
-            f'{fmt_return(row.get("Median_R3M"))}</span></div>'
-        )
-    return card(head + "".join(rows), extra_class="", style="padding:6px 16px 10px")
-
-
-def transition_rows(frame: pd.DataFrame, kind: str = "flag") -> str:
-    """Compact rows for a Movers group: symbol, change, RS, extension."""
+    """Industries with their typical RS, share in an uptrend and 3-month return."""
     rows = []
     for _, row in frame.iterrows():
-        if kind == "stage":
-            middle = (
-                f'<span>{esc(stage_display(row.get("Stage_From")))}</span>'
-                f'<span style="color:var(--faint)">→</span>'
-                f'<span style="color:{stage_color(row.get("Stage_To"))};font-weight:600">'
-                f'{esc(stage_display(row.get("Stage_To")))}</span>'
-            )
-        elif kind == "action":
-            middle = (
-                f'<span>{esc(row.get("Action_From"))}</span>'
-                f'<span style="color:var(--faint)">→</span>'
-                f'<span style="color:{action_style(row.get("Action_To"))[0]};font-weight:700">'
-                f'{esc(row.get("Action_To"))}</span>'
-            )
-        else:
-            middle = f'<span>{esc(row.get("Industry"))}</span>'
-        rows.append(
-            f'<a class="ws-shelf" target="_self" href="{stock_href(row.get("Symbol"))}" '
-            f'style="text-decoration:none;color:var(--ink)">'
-            f'<span style="font-weight:700;font-size:14px;flex:0 0 auto;min-width:110px">'
-            f'{esc(row.get("Symbol"))}</span>'
-            f'<span style="font-size:12.5px;color:var(--sub);display:flex;align-items:center;'
-            f'flex-wrap:wrap;gap:6px;flex:1 1 150px;min-width:0">{middle}</span>'
-            f'<span class="num" style="font-size:13px;color:var(--sub);flex:0 0 auto">RS '
-            f'<b style="color:var(--ink)">{fmt_rs(row.get("RS_Score"))}</b></span>'
-            f'<span class="num" style="font-size:12.5px;color:var(--faint);flex:0 0 auto;'
-            f'text-align:right">{fmt_pct(row.get("Ext_Pct"))} ext</span></a>'
-        )
-    return "".join(rows)
+        name = row.get("Industry")
+        stocks = int(to_float(row.get("Stocks")))
+        rows.append([
+            f'<a class="ws-name" target="_self" href="{query_href(view="Industries", industry=name)}"><span class="sym">{esc(name)}</span></a>',
+            f"{stocks:,}",
+            rs_cell(row.get("Median_RS")),
+            fmt_pct(row.get("Participation_Pct"), digits=0, signed=False),
+            signed(fmt_return(row.get("Median_R3M")), row.get("Median_R3M")),
+            f"{int(to_float(row.get('Stage2')))}",
+            f"{int(to_float(row.get('Near_High')))}",
+        ])
+    return table(
+        [("Industry", False), ("Stocks", True), ("Median RS", False), ("Above 30-week line", True), ("Median 3M", True),
+         ("In Stage 2", True), ("Near 52-week high", True)],
+        rows, "Industries", hide=(1, 5, 6),
+        help=("", "", "The middle stock's relative strength", "Share of the industry's stocks above their own 30-week line",
+              "The middle stock's 3-month return", "", "Within 3% of the 52-week high"),
+    )
 
 
 def price_chart_payload(frame: pd.DataFrame) -> list[dict]:
