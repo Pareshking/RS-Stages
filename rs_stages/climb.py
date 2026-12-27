@@ -1,4 +1,4 @@
-"""Clean Climb: how much a stock rose in a year, scaled by how straight the path was, and the paper portfolios that follow it.
+"""Surge (first called Clean Climb, which the module and data folder still use): how much a stock rose in a year, scaled by how straight the path was, and the paper portfolios that follow it.
 
 Not an input to any RS-Stages calculation. Closes are adjusted for splits, not for dividends.
 """
@@ -15,14 +15,14 @@ WEEKS, SIZE, COST, CAP = 52, 20, 0.0015, 0.15
 STAY = 90                                       # monthly book: sell below this place
 TREND, HIGH, NEAR = 200, 247, 0.80              # above the 200-day EMA and within 20% of the year's high
 STALE, MIN_COVERAGE = 5, 0.95
-ZONES = {"Strong climb": "#1E8E5A", "Steady climb": "#2D6CDF", "Weak climb": "#B5781A", "No climb": "#9aa1ac"}
-BOOKS = {"monthly": "Clean Climb 20", "weekly": "Weekly version", "all": "All stocks held equally"}
+ZONES = {"Strong surge": "#1E8E5A", "Steady surge": "#2D6CDF", "Weak surge": "#B5781A", "No surge": "#9aa1ac"}
+BOOKS = {"monthly": "Surge 20", "weekly": "Weekly version", "all": "All stocks held equally"}
 CASH = "(cash)"
 
 
 def zone(score: float) -> str:
     """Above 0.25 strong, 0.15 to 0.25 steady, 0.05 to 0.15 weak, below that none."""
-    return "Strong climb" if score > 0.25 else "Steady climb" if score >= 0.15 else "Weak climb" if score >= 0.05 else "No climb"
+    return "Strong surge" if score > 0.25 else "Steady surge" if score >= 0.15 else "Weak surge" if score >= 0.05 else "No surge"
 
 
 def friday(day: pd.Timestamp) -> pd.Timestamp:

@@ -18,14 +18,14 @@ import pandas as pd
 #: ``direction`` is True for False→True and False for True→False.
 FLAG_TRANSITIONS = (
     ("Breakout", True, "New breakout", "Stage 2, closed above the high of the 50 sessions before, on volume above 1.5×."),
-    ("Breakout_Confirmed", True, "Newly confirmed breakout", "A breakout that also has U/D above 1.3."),
+    ("Breakout_Confirmed", True, "Newly confirmed breakout", "A breakout that also has up/down volume above 1.3."),
     ("In_Buy_Range", False, "Left the buy range", "Fell back under the breakout pivot, ran more than 5% past it, or ten sessions passed."),
     ("Above_MA_10W", True, "Reclaimed the 10-week line", "Close moved back above the 10-calendar-week average."),
     ("Above_MA_10W", False, "Lost the 10-week line", "Close moved below the 10-calendar-week average."),
-    ("Near_52W_High", True, "Moved within 3% of the 52-week high", "Close is now inside the locked 3% proximity band."),
+    ("Near_52W_High", True, "Moved within 3% of the 52-week high", "The close is now within 3% of the highest price in 52 weeks."),
     ("Extended_20Pct", True, "Newly extended beyond 20%", "Close is now more than 20% above the 30-week line."),
-    ("Distribution", True, "New distribution warning", "50-session U/D fell below 0.7. A caution, not an Action."),
-    ("Distribution", False, "Distribution warning cleared", "U/D recovered to 0.7 or above."),
+    ("Distribution", True, "New distribution warning", "Volume on falling days now clearly outweighs rising days: up/down volume fell below 0.7. A caution, not an Action."),
+    ("Distribution", False, "Distribution warning cleared", "Up/down volume recovered to 0.7 or above."),
 )
 
 
@@ -91,7 +91,7 @@ def transitions(current: pd.DataFrame, previous: pd.DataFrame) -> dict[str, dict
             subset = stage_frame[mask]
             if not subset.empty:
                 groups[label] = {
-                    "description": "Stage is the locked 30-week structure; the label changed between the two decision dates.",
+                    "description": "The stage changed between the two closes.",
                     "rows": subset.reset_index(drop=True),
                 }
 
@@ -112,7 +112,7 @@ def transitions(current: pd.DataFrame, previous: pd.DataFrame) -> dict[str, dict
             rows["Action_From"] = prev.loc[rows["Symbol"], "Action"].astype(str).to_numpy()
             rows["Action_To"] = cur.loc[rows["Symbol"], "Action"].astype(str).to_numpy()
             groups["Action changed"] = {
-                "description": "The guide interpretation label moved because its underlying evidence moved.",
+                "description": "The Action label changed because the stage, RS or breakout behind it changed.",
                 "rows": rows,
             }
     return groups

@@ -13,22 +13,58 @@ from streamlit.testing.v1 import AppTest
 # look for tests/app.py. The entrypoint under test is the repository's own.
 ENTRYPOINT = str(Path(__file__).resolve().parent.parent / "app.py")
 
-VIEWS = ["Dashboard", "Screener", "Industries", "Market", "Movers", "Stock", "Clean Climb", "Climb portfolio", "Live test", "Methodology"]
+SECTIONS = {
+    "Today": ["Dashboard"],
+    "Stocks": ["Screener", "Setups"],
+    "Market": ["Market", "Industries", "Movers"],
+    "Portfolios": ["Surge portfolio", "Surge", "Live test"],
+    "Guide": ["Methodology"],
+}
+
+
+def _open(view=None, **params):
+    at = AppTest.from_file(ENTRYPOINT, default_timeout=30)
+    for key, value in ({"view": view} if view else {}).items() | params.items():
+        at.query_params[key] = value
+    at.run()
+    assert not at.exception
+    return at
 
 
 def test_production_navigation_survives_repeated_reruns():
-    at = AppTest.from_file(ENTRYPOINT, default_timeout=30).run()
+    """Every page, reached the way a visitor does: a section, then a page in it."""
+    at = _open()
+    assert at.session_state["view"] == "Dashboard"
+    for section, pages in [*SECTIONS.items(), ("Today", ["Dashboard"])]:
+        at.button_group(key="nav_section").set_value(section).run()
+        assert not at.exception and at.session_state["view"] == pages[0]
+        for page in pages[1:]:
+            at.button_group(key="nav_page").set_value(page).run()
+            assert not at.exception and at.session_state["view"] == page
+        assert pages == ["Dashboard"] or at.query_params["view"] == pages[-1]
+
+
+def test_every_older_address_still_opens_its_page():
+    for view in [v for pages in SECTIONS.values() for v in pages] + ["Stock"]:
+        assert _open(view).session_state["view"] == view
+    for old, new in {"Clean Climb": "Surge", "Climb portfolio": "Surge portfolio"}.items():
+        at = _open(old)
+        assert at.session_state["view"] == new and at.query_params["view"] == new
+    assert _open("No such page").session_state["view"] == "Dashboard"
+
+
+def test_the_search_box_opens_a_stock_and_the_address_follows():
+    at = _open("Market")
+    symbol = at.selectbox(key="find_stock").options[5].split(" · ")[0]
+    at.selectbox(key="find_stock").set_value(symbol).run()
     assert not at.exception
+    assert at.session_state["view"] == "Stock" and at.session_state["symbol"] == symbol
+    assert at.query_params["symbol"] == symbol
+    at.button_group(key="nav_section").set_value("Today").run()
+    assert at.session_state["view"] == "Dashboard" and "symbol" not in at.query_params
 
-    # st.segmented_control is represented as a button_group by AppTest.
-    nav = at.button_group[0]
-    assert nav.value == "Dashboard"
 
-    # Exercise every production view and then cycle back through the first two.
-    # Each set_value(...).run() is an explicit simulated user interaction/rerun.
-    for view in VIEWS[1:] + ["Dashboard", "Screener"]:
-        nav.set_value(view)
-        at.run(timeout=30)
-        assert not at.exception
-        assert at.button_group[0].value == view
-        nav = at.button_group[0]
+def test_links_carry_their_filters():
+    at = _open("Screener", stage="Stage 1")
+    assert at.selectbox(key="screener_stage").value == "Stage 1 · Basing"
+    assert _open("Screener", list="BUY").button_group(key="screener_preset").value == "BUY"

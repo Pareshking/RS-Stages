@@ -1,65 +1,67 @@
-"""RS-Stages — quantitative research terminal.
+"""RS-Stages: relative strength and stages for NSE stocks.
 
 Presentation layer only. Every number rendered here comes from the validated
 repository snapshot published by the Real Data Research Audit; this module
 performs no locked calculation of its own. Filters change what is displayed,
 never what was computed.
 
-The visual system and component layout follow the WealthStar reference terminal,
-which is this project's design source. The universe, industry classification,
-Stage vocabulary, RS bands and the nine-label guide Action framework are
-RS-Stages' own, as specified in docs/LOCKED_SPEC.md.
+The site has five sections (SECTIONS) over the pages in VIEWS, plus the stock
+page, which is reached from the search box and from every stock name. Any page
+opens directly with ``?view=…``; ``symbol``, ``industry`` and ``stage`` narrow it.
 """
 from __future__ import annotations
 
-import html
 import math
 
+import numpy as np
 import pandas as pd
 import streamlit as st
 
+from rs_stages import climb, live_test, signal_card
 from rs_stages.market import breadth_snapshot, industry_leadership
 from rs_stages.movers import rs_movers, transitions
 from rs_stages.quant import ma_10w_series, ma_30w_series
-from rs_stages import climb, live_test, signal_card
 from rs_stages.screener import TREND_HEALTH_CONDITIONS, TREND_TEMPLATE_CONDITIONS, next_in_line
-from rs_stages.ui import charts
+from rs_stages.ui import charts, dispatch, theme
 from rs_stages.ui import components as ui
-from rs_stages.ui import dispatch
-from rs_stages.ui import theme
 from rs_stages.ui.loaders import load_price_panel, load_snapshot, panel_matches
 from rs_stages.ui.theme import (
-    CAUTION,
-    NEGATIVE,
-    POSITIVE,
     fmt_date,
     fmt_inr,
     fmt_number,
     fmt_pct,
     fmt_price,
-    fmt_return,
     fmt_ratio,
+    fmt_return,
     fmt_rs,
-    rs_band,
     stage_color,
     stage_display,
     to_float,
 )
 
-st.set_page_config(
-    page_title="RS-Stages — relative strength, stages and guide actions",
-    page_icon="◧",
-    layout="wide",
-    initial_sidebar_state="collapsed",
-)
+st.set_page_config(page_title="RS Stages · NSE stock strength", page_icon="📈", layout="wide", initial_sidebar_state="collapsed")
 st.markdown(theme.stylesheet(), unsafe_allow_html=True)
 
-VIEWS = ["Dashboard", "Setups", "Screener", "Industries", "Market", "Movers", "Stock", "Clean Climb", "Climb portfolio", "Live test", "Methodology"]
+VIEWS = ["Dashboard", "Setups", "Screener", "Industries", "Market", "Movers", "Stock", "Surge", "Surge portfolio", "Live test", "Methodology"]
+SECTIONS = {
+    "Today": ["Dashboard"],
+    "Stocks": ["Screener", "Setups"],
+    "Market": ["Market", "Industries", "Movers"],
+    "Portfolios": ["Surge portfolio", "Surge", "Live test"],
+    "Guide": ["Methodology"],
+}
+SECTION_OF = {view: section for section, views in SECTIONS.items() for view in views}
+#: Page names as shown. The keys are the addresses older links already use.
+#: Addresses used before the pages were renamed, so saved links still open.
+OLD_VIEWS = {"Clean Climb": "Surge", "Climb portfolio": "Surge portfolio"}
+PAGE_NAMES = {"Screener": "All stocks", "Market": "Overview", "Movers": "What changed", "Surge": "Surge scores"}
 STAGE_ORDER = ["Stage 2", "Stage 3", "Stage 4", "Stage 1"]
 ACTION_ORDER = ["BUY★", "BUY", "HOLD", "WAIT", "WATCH★", "WATCH", "REDUCE", "SELL", "AVOID"]
 PAGE_SIZE = 50
-#: Transition rows shown inline before the rest moves behind an expander.
+#: Rows shown before the rest of a list moves behind an expander.
 MOVERS_INLINE = 25
+#: An industry with fewer stocks says more about one company than about the industry.
+MIN_INDUSTRY = 5
 
 
 def write(markup: str) -> None:
@@ -71,7 +73,7 @@ def write(markup: str) -> None:
     st.markdown(theme.collapse_blank_lines(markup), unsafe_allow_html=True)
 
 
-@st.cache_data(ttl=1800, show_spinner="Reading the validated snapshot…")
+@st.cache_data(ttl=1800, show_spinner="Loading today's data…")
 def cached_snapshot():
     """The committed snapshot. Small enough to serialise on every rerun."""
     return load_snapshot()
@@ -82,9 +84,8 @@ def cached_panel():
     """The price panel, loaded once and held by reference.
 
     Deliberately cache_resource, not cache_data: cache_data serialises its value
-    on every rerun, and the panel is by far the largest artifact. It is also
-    loaded lazily — only the two views that draw price history ask for it, so a
-    problem reading it degrades those two rather than the whole terminal.
+    on every rerun, and the panel is by far the largest artifact. A problem
+    reading it costs a page its charts and one-day changes, never the page.
     """
     panel, error = load_price_panel()
     if panel is not None:
@@ -101,82 +102,114 @@ def cached_sparklines(sessions: int = 63):
     return {} if panel is None else panel.tails(sessions)
 
 
+@st.cache_resource(show_spinner=False)
+def cached_days() -> dict[str, float]:
+    """Each stock's return over its own latest session, from the published closes."""
+    panel, _ = cached_panel()
+    if panel is None:
+        return {}
+    last = panel.tails(2)
+    return {s: v[1] / v[0] - 1 for s, v in last.items() if len(v) == 2 and v[0]}
+
+
 SNAP = cached_snapshot()
 DATA = SNAP.research
 BREADTH = breadth_snapshot(DATA)
+INDUSTRIES = sorted(DATA["Industry"].dropna().astype(str).unique().tolist())
+COMPANY = DATA.set_index("Symbol")["Company Name"].to_dict() if "Company Name" in DATA.columns else {}
 
 
 # --- navigation -------------------------------------------------------------
-def _initial(param: str, allowed: list[str] | None, fallback: str) -> str:
-    value = st.query_params.get(param)
-    if value and (allowed is None or value in allowed):
-        return value
-    return fallback
+# The address and the page stay in step both ways: a link, a bookmark or the Back
+# button changes the page, and moving around changes the address.
+def _address() -> tuple:
+    return tuple(st.query_params.get(k) for k in ("view", "symbol", "industry", "stage", "list"))
 
 
-def _top_symbol() -> str:
-    ordered = DATA.sort_values("RS_Score", ascending=False)["Symbol"].dropna().astype(str)
-    return ordered.iloc[0] if len(ordered) else ""
+def _strongest() -> str:
+    """The stock page needs a subject: the strongest stock the rules call a BUY."""
+    ordered = DATA.sort_values("RS_Score", ascending=False)
+    buys = ordered[ordered["Action"].astype(str).str.startswith("BUY")]
+    names = (buys if len(buys) else ordered)["Symbol"].dropna().astype(str)
+    return names.iloc[0] if len(names) else ""
 
 
-if "symbol" not in st.session_state:
-    requested = st.query_params.get("symbol")
-    known = set(DATA["Symbol"].astype(str))
-    st.session_state["symbol"] = requested if requested in known else _top_symbol()
-_INDUSTRIES = sorted(DATA["Industry"].dropna().astype(str).unique().tolist())
-_REQUESTED_INDUSTRY = _initial("industry", _INDUSTRIES, "")
-if "screener_industry" not in st.session_state:
-    st.session_state["screener_industry"] = _REQUESTED_INDUSTRY or "All"
-if "industry_pick" not in st.session_state:
-    st.session_state["industry_pick"] = _REQUESTED_INDUSTRY or "None"
+state = st.session_state
+if state.get("_address") != _address():
+    view, symbol, industry, stage, ready_list = _address()
+    view = OLD_VIEWS.get(view, view)
+    state["view"] = view if view in VIEWS else "Dashboard"
+    if symbol in COMPANY:
+        state["symbol"] = symbol
+    state["screener_industry"] = industry if industry in INDUSTRIES else "All"
+    state["industry_pick"] = industry if industry in INDUSTRIES else "None"
+    state["screener_stage"] = stage_display(stage) if stage in STAGE_ORDER else "All"
+    state["screener_preset"] = ready_list if ready_list in ("BUY", "SELL") else "All"
+state.setdefault("symbol", _strongest())
 
 
-# --- header -----------------------------------------------------------------
-decision = SNAP.decision_date
-coverage = SNAP.date_coverage
+def _open_section() -> None:
+    if state["nav_section"]:
+        state["view"] = SECTIONS[state["nav_section"]][0]
 
-# Date is set per symbol from that symbol's own latest completed session, not
-# a shared clock (screener.py) — the provider updates its feed asynchronously,
-# larger names first, so a fraction of the universe can lag by one session on
-# any given run. decision_date is the newest date present; the stamp must not
-# let that read as every symbol's date when it is not.
-if coverage.is_split:
-    stamp_detail = (
-        f'<span style="color:var(--faint);font-weight:500">· Nifty Total Market '
-        f'({len(SNAP.universe):,}) · {ui.dot("#B5781A", size=6)} '
-        f'<span style="color:#B5781A">{coverage.current_count:,} of '
-        f'{len(SNAP.universe):,} as of this date, {coverage.lagging_count:,} '
-        f'one session behind (provider lag)</span></span>'
+
+def _open_page() -> None:
+    if state["nav_page"]:
+        state["view"] = state["nav_page"]
+
+
+def _open_stock() -> None:
+    if state["find_stock"]:
+        state["view"], state["symbol"] = "Stock", state["find_stock"]
+        state["find_stock"] = None
+
+
+VIEW = state["view"]
+SECTION = SECTION_OF.get(VIEW)
+state["nav_section"] = SECTION
+
+with st.container(key="top", horizontal=True):
+    write(
+        '<a class="ws-brand" target="_self" href="?view=Dashboard">'
+        '<svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="6" fill="#14181f"/>'
+        '<path d="M5 19h4v-4h4v-4h4V7h4" fill="none" stroke="#fff" stroke-width="2.4"/></svg>'
+        '<span class="ws-wordmark">RS Stages</span></a>'
     )
-else:
-    stamp_detail = (
-        f'<span style="color:var(--faint);font-weight:500">· Nifty Total Market '
-        f'({len(SNAP.universe):,})</span>'
+    st.segmented_control("Sections", list(SECTIONS), key="nav_section", on_change=_open_section, label_visibility="collapsed")
+    with st.container(key="find"):
+        st.selectbox(
+            "Find a stock", sorted(COMPANY), index=None, key="find_stock", on_change=_open_stock,
+            format_func=lambda s: f"{s} · {COMPANY[s]}", placeholder="Find a stock", label_visibility="collapsed",
+        )
+if SECTION and len(SECTIONS[SECTION]) > 1:
+    state["nav_page"] = VIEW
+    st.segmented_control(
+        "Pages", SECTIONS[SECTION], key="nav_page", on_change=_open_page,
+        format_func=lambda v: PAGE_NAMES.get(v, v), label_visibility="collapsed",
     )
-write(
-    '<div class="ws-header"><div class="ws-header-inner">'
-    '<a class="ws-brand" target="_self" href="?view=Dashboard">'
-    '<span class="ws-mark">RS</span><span><div class="ws-wordmark">RS-Stages</div>'
-    '<div class="ws-tagline">Relative strength · stages · guide actions</div></span></a>'
-    f'<div class="ws-stamp">{ui.dot(POSITIVE)}Validated snapshot '
-    f'<span class="num" style="color:var(--ink)">{fmt_date(decision)}</span>'
-    f'{stamp_detail}</div></div></div>'
-)
 
-st.write("")
-selected = st.segmented_control(
-    "Section",
-    VIEWS,
-    default=_initial("view", VIEWS, "Dashboard"),
-    key="nav",
-    label_visibility="collapsed",
-)
-VIEW = selected or _initial("view", VIEWS, "Dashboard")
+wanted = {} if VIEW == "Dashboard" and not st.query_params.get("view") else {"view": VIEW}
+if VIEW == "Stock":
+    wanted["symbol"] = state["symbol"]
+elif VIEW == OLD_VIEWS.get(st.query_params.get("view"), st.query_params.get("view")):
+    wanted |= {k: st.query_params[k] for k in ("industry", "stage", "list") if st.query_params.get(k)}
+if dict(st.query_params) != wanted:
+    st.query_params.from_dict(wanted)
+state["_address"] = _address()
 
 
-def heading(title: str, subtitle: str) -> None:
-    write(f'<div class="ws-page-title">{ui.esc(title)}</div><div class="ws-page-sub">{subtitle}</div>')
-    st.write("")
+# --- shared fragments -------------------------------------------------------
+def heading(title: str, subtitle: str = "") -> None:
+    sub = f'<div class="ws-page-sub">{subtitle}</div>' if subtitle else ""
+    write(f'<h1 class="ws-page-title">{ui.esc(title)}</h1>{sub}')
+
+
+def section(title: str, link: str = "", href: str = "") -> None:
+    write(ui.section_title(title, link, href))
+
+
+def note(markup: str) -> None:
+    write(f'<div class="ws-note">{markup}</div>')
 
 
 def missing(key: str) -> bool:
@@ -186,290 +219,175 @@ def missing(key: str) -> bool:
         return False
     titles = {
         "panel": "Price history is not published yet",
-        "previous": "Day-over-day comparison is unavailable",
-        "breadth": "Participation history is not published yet",
+        "previous": "The day before is not available to compare with",
+        "breadth": "Market history is not published yet",
         "v21_fields": "This snapshot predates locked-spec v2.1",
-        "v22_fields": "The pre-breakout structure is not published yet",
+        "v22_fields": "The setup measurements are not published yet",
         "v24_fields": "Waiting for the first run on the corrected formulas",
     }
     write(ui.missing_notice(titles.get(key, "Unavailable"), detail))
     return True
 
 
+def draw(series: list[dict], element_id: str, height: int = 320) -> None:
+    """Every chart on the site goes through here."""
+    st.iframe(charts.line_chart(series, element_id=element_id, height=height), height=height + 4)
+
+
+def points(frame: pd.DataFrame, column: str, digits: int = 2) -> list[dict]:
+    """One column of a date-indexed frame as chart points; gaps are left out."""
+    if column not in frame.columns:
+        return []
+    values = pd.to_numeric(frame[column], errors="coerce").dropna()
+    return [{"time": f"{pd.Timestamp(d):%Y-%m-%d}", "value": round(float(v), digits)} for d, v in values.items()]
+
+
+def stock_table(frame: pd.DataFrame, columns=None, sorted_by: str | None = None, label: str = "Stocks") -> None:
+    write(ui.screener_table(frame, cached_sparklines(), columns=columns, sorted_by=sorted_by, days=cached_days(), label=label))
+
+
+def stage_gap() -> str:
+    """Why the four Stages do not add up to the whole index."""
+    universe, placed = len(SNAP.universe), BREADTH["classified"]
+    unpriced, new = universe - len(DATA), len(DATA) - placed
+    parts = [f"{new} are too new to have a stage"] if new else []
+    parts += [f"{unpriced} have no usable prices"] if unpriced else []
+    tail = f" Of the rest, {' and '.join(parts)}." if parts else ""
+    return f"{placed:,} of the {universe:,} stocks in the Nifty Total Market index have a stage.{tail}"
+
+
+def flag(frame: pd.DataFrame, column: str) -> pd.Series:
+    """A published yes/no field, False where it is missing."""
+    if column not in frame.columns:
+        return pd.Series(False, index=frame.index)
+    return frame[column].fillna(False).astype(bool)
+
+
 missing("v24_fields")
 
 
-# --- shared fragments -------------------------------------------------------
-def regime_card(link: bool = True) -> str:
-    color = {"Broad": POSITIVE, "Mixed": CAUTION, "Narrow": NEGATIVE}.get(BREADTH["regime"], "#9aa1ac")
-    link_html = (
-        '<a target="_self" href="?view=Market" style="margin-left:auto;font-size:12.5px;'
-        'color:var(--ink);font-weight:600;text-decoration:none;'
-        'border-bottom:1.5px solid var(--rule-strong)">Market detail →</a>'
-        if link
-        else ""
-    )
-    return ui.card(
-        '<div class="ws-eyebrow">Market regime</div>'
-        '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">'
-        f'<span style="font-size:19px;font-weight:800;color:{color}">{ui.esc(BREADTH["regime"])}</span>'
-        f'<span class="num" style="font-size:13px;color:var(--sub)">'
-        f'<b style="color:var(--ink)">{fmt_pct(BREADTH["pct_above_ma_30w"], 0, signed=False)}</b>'
-        " of the universe above its 30-week line</span>"
-        f"{link_html}</div>"
-        f'<div style="font-size:12.5px;color:var(--sub);margin-top:8px;line-height:1.5">'
-        f'{ui.esc(BREADTH["regime_description"])} Breadth is a description of participation '
-        "in completed sessions. It is not a call on direction.</div>",
-        extra_class="lift",
-    )
+# --- Today ------------------------------------------------------------------
+#: Movers groups on this page: (published label, plain wording).
+BETTER = (
+    ("Entered Stage 2 — Advancing", "started advancing (Stage 2)"),
+    ("New breakout", "broke out on heavy volume"),
+    ("Moved within 3% of the 52-week high", "came within 3% of a 52-week high"),
+    ("Reclaimed the 10-week line", "moved back above the 10-week line"),
+)
+WORSE = (
+    ("Left Stage 2 — Advancing", "stopped advancing (left Stage 2)"),
+    ("Entered Stage 4 — Declining", "started declining (Stage 4)"),
+    ("New distribution warning", "show heavier selling than buying"),
+    ("Lost the 10-week line", "fell below the 10-week line"),
+)
 
 
-def action_distribution(frame: pd.DataFrame) -> str:
-    counts = frame["Action"].value_counts()
-    total = int(counts.sum())
-    if not total:
-        return ""
-    legend, segments = [], []
-    for label in ACTION_ORDER:
-        count = int(counts.get(label, 0))
-        if not count:
-            continue
-        color = theme.action_style(label)[0]
-        legend.append(
-            f'<span class="item">{ui.dot(color)}{ui.esc(label)}<b class="num">{count:,}</b></span>'
-        )
-        segments.append(
-            f'<div class="bar-grow" style="width:{count / total * 100:.4f}%;background:{color}"></div>'
-        )
-    return (
-        '<div style="display:flex;align-items:center;justify-content:space-between;'
-        'flex-wrap:wrap;gap:8px;margin-bottom:2px">'
-        '<span style="font-size:12.5px;font-weight:600;color:var(--sub)">Action distribution</span>'
-        f'<span class="ws-legend">{"".join(legend)}</span></div>'
-        f'<div class="ws-segbar">{"".join(segments)}</div>'
-    )
+def breadth_frame() -> pd.DataFrame | None:
+    return None if SNAP.breadth is None or SNAP.breadth.empty else SNAP.breadth.set_index("Date")
 
 
-def group_shelf_card(title: str, description: str, rows: pd.DataFrame, meta: str = "rs") -> str:
-    if rows.empty:
-        body = f'<div class="ws-note">No stock meets this condition in the current snapshot.</div>'
-    else:
-        items = [
-            (
-                row["Symbol"],
-                f"RS {fmt_rs(row.get('RS_Score'))}"
-                if meta == "rs"
-                else fmt_pct(row.get("Ext_Pct")),
-            )
-            for _, row in rows.head(14).iterrows()
-        ]
-        body = ui.pill_row(items)
-    return ui.card(
-        '<div style="display:flex;align-items:baseline;gap:9px;flex-wrap:wrap;margin-bottom:4px">'
-        f'<span style="font-size:14.5px;font-weight:700">{ui.esc(title)}</span>'
-        f'<span class="num" style="font-size:12.5px;color:var(--faint)">{len(rows):,}</span></div>'
-        f'<div class="ws-note" style="margin-bottom:11px">{ui.esc(description)}</div>{body}',
-        extra_class="lift",
-    )
-
-
-# --- Dashboard --------------------------------------------------------------
 def page_dashboard() -> None:
-    heading(
-        "Today’s briefing",
-        "A top-down read of the validated snapshot — regime, industry leadership, what changed "
-        "since the previous completed session, and where names sit today. This page orients; "
-        "the Screener selects.",
-    )
-
-    coverage = SNAP.date_coverage
-    if coverage.is_split:
-        lagging = DATA[
-            pd.to_datetime(DATA["Date"], errors="coerce").dt.normalize() != coverage.latest
-        ].copy()
-        lagging["Date"] = pd.to_datetime(lagging["Date"]).dt.strftime("%d %b")
-        lagging = lagging.sort_values("Symbol")
-        items = list(zip(lagging["Symbol"], lagging["Date"]))
+    share = BREADTH["pct_above_ma_30w"]
+    history = breadth_frame()
+    lead = {
+        "Broad": "Most stocks are above trend.",
+        "Mixed": "The market is split.",
+        "Narrow": "Most stocks are below trend.",
+    }.get(BREADTH["regime"], "Today's market")
+    left, right = st.columns([5, 6], gap="large", vertical_alignment="center")
+    with left:
+        then = ""
+        if history is not None and len(history) > 21:
+            before = float(history["Pct_Above_MA_30W"].iloc[-22])
+            word = "up from" if share > before + 0.5 else "down from" if share < before - 0.5 else "about the same as the"
+            then = f", {word} {before:.0f}% a month ago"
         write(
-            ui.card(
-                '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">'
-                f'{ui.dot("#B5781A", size=8)}<div class="ws-eyebrow" style="margin:0;color:#B5781A">'
-                "Not every stock is on today's close</div></div>"
-                f'<div class="ws-note" style="margin-bottom:10px">'
-                f"The price provider updates its feed asynchronously — larger, more liquid names "
-                f"first. <strong>{coverage.current_count:,} of {len(DATA):,}</strong> stocks reflect "
-                f"{fmt_date(coverage.latest)}; <strong>{coverage.lagging_count:,}</strong> "
-                f"({coverage.lagging_pct:.0f}%) still carry their prior session, listed below with "
-                f"the date each is actually on. Every field for a lagging stock is internally "
-                f"consistent for its own date — nothing here is fabricated — but a ranking that "
-                f"compares it to a same-day peer is comparing two different sessions. This is not "
-                f"withheld: waiting for every stock to agree would let one thin name delay the "
-                f"other {len(DATA) - 1:,}."
-                "</div>"
-                + ui.pill_row(items[:25])
-            )
+            f'<h1 class="ws-lead">{lead}</h1>'
+            f'<div class="ws-lead-sub"><b style="color:var(--ink)">{fmt_pct(share, 0, signed=False)}</b> of stocks closed above their '
+            f"30-week average line on {fmt_date(SNAP.decision_date)}{then}.</div>"
         )
-        if len(items) > 25:
-            with st.expander(f"{len(items) - 25:,} more lagging symbols"):
-                write(ui.pill_row(items[25:]))
-        st.write("")
+    with right:
+        if history is None:
+            missing("breadth")
+        else:
+            draw([{"data": points(history, "Pct_Above_MA_30W", 1), "name": "Stocks above their 30-week line", "color": theme.STAGE_COLORS["Stage 2"],
+                   "area": True, "unit": "%", "digits": 0}], "today", 260)
 
-    write(regime_card())
-    st.write("")
-    write(
-        ui.stat_row(
-            [
-                ui.stat_card("Valid RS", f"{BREADTH.get('valid_rs', 0):,}", note="scored against the universe"),
-                ui.stat_card(
-                    "Stage 2 — Advancing",
-                    f"{BREADTH['stages']['Stage 2']:,}",
-                    note=f"{BREADTH['stages']['Stage 2'] / max(BREADTH['classified'], 1) * 100:.0f}% of classified stocks",
-                    color=POSITIVE,
-                ),
-                ui.stat_card(
-                    "Confirmed breakouts",
-                    f"{BREADTH['breakout_confirmed']:,}",
-                    note=f"of {BREADTH['breakout']:,} breakouts in this session",
-                    color=POSITIVE if BREADTH["breakout_confirmed"] else "var(--ink)",
-                ),
-                ui.stat_card(
-                    "Distribution warnings",
-                    f"{BREADTH['distribution']:,}",
-                    note="50-session U/D below 0.7",
-                    color=NEGATIVE if BREADTH["distribution"] else "var(--ink)",
-                ),
-            ]
-        )
-    )
+    lag_notice()
+    write(ui.stage_bar(BREADTH["stages"]))
+    note(f'<div style="margin-top:10px">{stage_gap()}</div>')
 
-    st.write("")
-    write(ui.card(ui.posture_bar(BREADTH["stages"]) + "<div style='height:14px'></div>" + action_distribution(DATA)))
+    section("Strongest stocks with a BUY label", "All BUY stocks", ui.query_href(view="Screener", list="BUY"))
+    ranked = DATA.sort_values("RS_Score", ascending=False)
+    buys = ranked[ranked["Action"].isin(["BUY", "BUY★"])]
+    if buys.empty:
+        write(ui.missing_notice("No stock has a BUY label today", "A BUY needs Stage 2, RS of 80 or more and a price above the 50-session average."))
+    else:
+        stock_table(buys.head(10), ("symbol", "price", "day", "trend", "r3m", "r12m", "rs", "range", "industry", "action"), "rs", "Strongest stocks with a BUY label")
+        note('<div style="margin-top:10px">A list to study, not advice. These stocks have already risen a lot, so they overlap with any momentum '
+             "portfolio. BUY★ means the stock broke out in the last 10 sessions and is still within 5% of that level.</div>")
 
-    # Leading industries
-    industries = industry_leadership(DATA)
-    if not industries.empty:
-        top = industries.head(6)
-        chips = "".join(
-            f'<a class="ws-pill-link pop" target="_self" '
-            f'href="{ui.query_href(view="Industries", industry=row["Industry"])}">'
-            f'<span class="sym">{ui.esc(row["Industry"])}</span>'
-            f'<span class="meta num">RS {fmt_rs(row["Median_RS"])}</span></a>'
-            for _, row in top.iterrows()
-        )
-        st.write("")
-        write(
-            ui.card(
-                '<div style="display:flex;align-items:center;justify-content:space-between;'
-                'margin-bottom:10px;gap:8px;flex-wrap:wrap">'
-                '<div class="ws-eyebrow" style="margin:0">Leading industries</div>'
-                '<a target="_self" href="?view=Industries" style="font-size:12.5px;color:var(--ink);'
-                'font-weight:600;text-decoration:none;border-bottom:1.5px solid var(--rule-strong)">'
-                "All industries →</a></div>"
-                f'<div class="ws-chips">{chips}</div>'
-                '<div class="ws-note" style="margin-top:10px">Industry is the NSE constituent '
-                "field, ranked by median RS so one extreme constituent cannot define the group.</div>",
-                extra_class="lift",
-            )
-        )
-
-    # What changed since the previous completed session
-    st.write("")
-    write('<div class="ws-eyebrow" style="margin-bottom:8px">What changed since the previous close</div>')
+    section("What changed since the last close", "Every change", "?view=Movers")
+    groups = {} if SNAP.previous is None else transitions(DATA, SNAP.previous)
     if SNAP.previous is None:
         missing("previous")
     else:
-        groups = transitions(DATA, SNAP.previous)
-        if not groups:
-            write(
-                ui.card(
-                    '<div class="ws-note">No stock changed Stage, breakout state, 10-week '
-                    "position, distribution state or Action between the two completed sessions.</div>"
-                )
+        for column, title, wanted_groups in zip(st.columns(2, gap="large"), ("Got stronger", "Got weaker"), (BETTER, WORSE)):
+            rows = "".join(
+                ui.change_row(text, len(groups[key]["rows"]), groups[key]["rows"]["Symbol"]) for key, text in wanted_groups if key in groups
             )
-        else:
-            shelves = []
-            for label, payload in list(groups.items())[:8]:
-                rows = payload["rows"]
-                color = (
-                    POSITIVE
-                    if any(word in label for word in ("Entered Stage 2", "New breakout", "Newly confirmed", "Reclaimed", "cleared", "within 3%"))
-                    else NEGATIVE
-                    if any(word in label for word in ("Stage 4", "Left Stage 2", "Lost", "New distribution"))
-                    else CAUTION
-                )
-                shelves.append(
-                    ui.shelf(
-                        label,
-                        len(rows),
-                        color,
-                        [(r["Symbol"], f"RS {fmt_rs(r.get('RS_Score'))}") for _, r in rows.iterrows()],
-                        more_href="?view=Movers",
-                    )
-                )
-            write(
-                ui.card(
-                    "".join(shelves)
-                    + '<div class="ws-note" style="margin-top:10px">Each group is a set difference '
-                    "between two completed-session snapshots produced by the same pipeline. "
-                    '<a target="_self" href="?view=Movers" style="color:var(--ink);font-weight:600">'
-                    "All movers →</a></div>"
-                )
-            )
+            with column:
+                write(f'<div class="ws-h3">{title}</div>' + (rows or '<div class="ws-note">Nothing today.</div>'))
 
-    # Leaders grouped by state — our locked conditions, not invented shelves.
-    st.write("")
-    write('<div class="ws-eyebrow" style="margin-bottom:8px">Where names sit today</div>')
-    ordered = DATA.sort_values("RS_Score", ascending=False)
-    stage2 = ordered[ordered["Stage_Label"] == "Stage 2"]
-    left, right = st.columns(2, gap="medium")
-    with left:
-        write(
-            group_shelf_card(
-                "RS leadership",
-                "Relative-strength rank 80 or higher — the locked v2 leadership band.",
-                ordered[ordered["RS_Score"] >= 80],
-            )
-        )
-        write(
-            group_shelf_card(
-                "In buy range",
-                "Stage 2 stocks that broke out in the last 10 sessions and are no more than 5% past the pivot.",
-                stage2[stage2.get("In_Buy_Range", pd.Series(False, index=stage2.index)).fillna(False).astype(bool)],
-            )
-        )
-    with right:
-        write(
-            group_shelf_card(
-                "Confirmed breakouts",
-                "Closed above the high of the 50 sessions before, on volume above 1.5×, with U/D above 1.3.",
-                ordered[ordered["Breakout_Confirmed"].fillna(False).astype(bool)],
-            )
-        )
-        write(
-            group_shelf_card(
-                "Leaders to hold, not buy",
-                "RS 80+ but pulling back: Stage 3, or Stage 2 below the 50-session average.",
-                ordered[
-                    (ordered["RS_Score"] >= 80)
-                    & (
-                        ordered["Stage_Label"].eq("Stage 3")
-                        | (
-                            ordered["Stage_Label"].eq("Stage 2")
-                            & ordered.get("Below_50DMA", pd.Series(False, index=ordered.index)).fillna(False).astype(bool)
-                        )
-                    )
-                ],
-            )
-        )
+    section("Industries", "All industries", "?view=Industries")
+    industries = industry_leadership(DATA)
+    if not industries.empty:
+        industries = industries[industries["Stocks"] >= MIN_INDUSTRY]
+        rows = [(r.Industry, to_float(r.Median_RS), ui.query_href(view="Industries", industry=r.Industry)) for r in industries.itertuples()]
+        for column, title, part, low in zip(st.columns(2, gap="large"), ("Strongest", "Weakest"), (rows[:6], rows[-6:][::-1]), (False, True)):
+            with column:
+                write(f'<div class="ws-h3">{title}</div>' + ui.bar_rows(part, low))
+        note(f"The middle stock's relative strength, 1 to 99. Industries with fewer than {MIN_INDUSTRY} stocks are left out here.")
 
-    st.write("")
+    section("Paper portfolios", "See the portfolio", ui.query_href(view="Surge portfolio"))
+    note(portfolio_line())
     _manual_trigger_control()
+
+
+def portfolio_line() -> str:
+    track, live = climb.load()["track"], live_test.load()[1]
+    if track is None or len(track) < 2:
+        return "The Surge portfolio and the six Live test lists start at the close on 28 Dec 2026. No real money is involved."
+    now = track.iloc[-1]
+    text = (f"<b>Surge portfolio {now['monthly'] - 100:+.1f}%</b> since 28 Dec 2026, against {now['all'] - 100:+.1f}% for all stocks held equally "
+            f"and {now['nifty500'] - 100:+.1f}% for the Nifty 500 without dividends.")
+    if live is not None and len(live) > 1:
+        ahead = sum(live.iloc[-1][k] > live.iloc[-1]["universe"] for k in live_test.RULES)
+        text += f" {ahead} of the 6 Live test lists are ahead of all eligible stocks held equally."
+    return text + " No real money is involved."
+
+
+def lag_notice() -> None:
+    """Dates are per stock: the provider updates larger names first, so some can lag by a session."""
+    coverage = SNAP.date_coverage
+    if not coverage.is_split:
+        return
+    dates = pd.to_datetime(DATA["Date"], errors="coerce")
+    behind = DATA[dates.dt.normalize() != coverage.latest].sort_values("Symbol")
+    items = list(zip(behind["Symbol"], dates[behind.index].dt.strftime("%d %b")))
+    write(ui.missing_notice(
+        "Not every stock is on today's close",
+        f"{coverage.current_count:,} of {len(DATA):,} stocks are on {fmt_date(coverage.latest)}. The other {coverage.lagging_count:,} are still on "
+        "an earlier close because the price provider is late with them (provider lag). Each stock's numbers are right for its own date.",
+    ))
+    with st.expander(f"The {len(items):,} stocks that are behind"):
+        write(ui.pill_row(items))
 
 
 def _manual_trigger_control() -> None:
     """A small, bottom-of-page control to re-run the audit on demand.
 
-    Dashboard only, by design: this triggers a real GitHub Actions run and a
+    Today only, by design: this triggers a real GitHub Actions run and a
     real git push, so it does not belong on every view. Never crashes the
     page it sits on — a missing secret, an unreachable API, or a bad token
     all degrade to a disabled control with a plain reason, not an exception.
@@ -480,178 +398,104 @@ def _manual_trigger_control() -> None:
         return
     if not status.configured:
         return
-    with st.expander("Data looks stale? Trigger a refresh", expanded=False):
-        st.caption(
-            "Runs the same audit the nightly schedule runs. Shared across everyone viewing "
-            f"this site — limited to once every {dispatch.COOLDOWN_MINUTES} minutes regardless "
-            "of who clicks it."
-        )
-        if st.button("Trigger audit now", disabled=not status.can_dispatch, key="manual_trigger"):
+    with st.expander("Data looks old? Refresh it"):
+        st.caption(f"Runs the nightly update now. Shared by everyone on this site, at most once every {dispatch.COOLDOWN_MINUTES} minutes.")
+        if st.button("Start the update", disabled=not status.can_dispatch, key="manual_trigger"):
             ok, message = dispatch.trigger_audit(st.secrets)
             (st.success if ok else st.error)(message)
         elif status.message:
             st.caption(status.message)
 
 
-# --- Screener ---------------------------------------------------------------
+# --- All stocks ---------------------------------------------------------------
 SORTS = {
     "RS (high to low)": ("RS_Score", False, "rs"),
     "RS (low to high)": ("RS_Score", True, "rs"),
     "3-month return": ("R3M", False, "r3m"),
-    "Extension above 30-week": ("Ext_Pct", False, "ext"),
-    "U/D ratio": ("U_D", False, "ud"),
+    "1-year return": ("R12M", False, "r12m"),
+    "Distance above 30-week line": ("Ext_Pct", False, "ext"),
+    "Up/down volume": ("U_D", False, "ud"),
     "Symbol (A–Z)": ("Symbol", True, "symbol"),
 }
 
-
-#: Canonical screens. Each composes published fields only; none introduces a
-#: rule, and the Action column remains the guide's own interpretation.
+#: Ready-made lists. Each composes published fields only; none introduces a rule.
 SCREENER_PRESETS = {
-    "None": ("", lambda f: f),
-    "Buy candidates": (
-        "Every BUY and BUY★: Stage 2, RS 80 or better, above the 50-session average. The test bought "
-        "the 20 with the highest RS, not the whole list. BUY★ marks a nearby pivot; it did not do "
-        "clearly better than BUY.",
-        lambda f: f[
-            (f["Stage_Label"] == "Stage 2")
-            & (pd.to_numeric(f["RS_Score"], errors="coerce") >= 80)
-            & (~f["Below_50DMA"].fillna(False).astype(bool))
-        ],
+    "All": ("", lambda f: f),
+    "BUY": (
+        "Stage 2, RS 80 or more, above the 50-session average. The past test bought the 20 with the highest RS, not the whole list. "
+        "BUY★ did not do clearly better than BUY.",
+        lambda f: f[f["Action"].isin(["BUY", "BUY★"])],
     ),
-    "Coiling": (
-        "Contracting range and drying volume across the 50-session base (§10.5).",
-        lambda f: f[f["VCP_Setup"].fillna(False).astype(bool)],
+    "SELL": ("Stage 4, or Stage 3 with RS below 50. For stocks you hold.", lambda f: f[f["Action"] == "SELL"]),
+    "Tightening range": (
+        "Price swings shrinking and volume drying up over the last 50 sessions, in Stage 2.",
+        lambda f: f[flag(f, "VCP_Setup")],
     ),
     "RS leading price": (
-        "Relative strength at a 52-week high while price is still 5% or more below its own (§4.1).",
-        lambda f: f[f["RS_Line_NH_Before_Price"].fillna(False).astype(bool)],
+        "Strength against the Nifty 500 is at a 52-week high while the price is still at least 5% below its own.",
+        lambda f: f[flag(f, "RS_Line_NH_Before_Price")],
     ),
-    "Template pass": (
-        "All eight Minervini trend-template criteria satisfied (§5.1). Thresholds provisional.",
-        lambda f: f[f["Trend_Template_Pass"].fillna(False).astype(bool)],
-    ),
-    "Exit now": (
-        "Every SELL: Stage 4, or Stage 3 with RS below 50.",
-        lambda f: f[
-            (f["Stage_Label"] == "Stage 4")
-            | ((f["Stage_Label"] == "Stage 3") & (pd.to_numeric(f["RS_Score"], errors="coerce") < 50))
-        ],
+    "Trend template": (
+        "All eight of Minervini's trend conditions. Three of the eight limits are provisional: they are untested on NSE history.",
+        lambda f: f[flag(f, "Trend_Template_Pass")],
     ),
 }
+COLUMN_SETS = {"Returns": ui.DEFAULT_COLUMNS, "Trend and volume": ui.TREND_COLUMNS, "Price pattern": ui.PATTERN_COLUMNS}
 
 
 def page_screener() -> None:
-    heading(
-        "Screener",
-        "The full validated universe with its evidence and the guide Action as the decision column. "
-        "Filters are presentation only — they never recompute the cross-sectional RS ranking.",
-    )
+    heading("All stocks", f"The Nifty Total Market index at the close on {fmt_date(SNAP.decision_date)}. Open a stock by its name.")
+    preset = st.segmented_control("List", list(SCREENER_PRESETS), key="screener_preset") or "All"
 
-    industries = ["All"] + sorted(DATA["Industry"].dropna().astype(str).unique().tolist())
-    row1 = st.columns([2, 2, 2])
-    query = row1[0].text_input("Search", placeholder="Symbol, company or industry", key="screener_query")
-    industry = row1[1].selectbox("Industry", industries, key="screener_industry")
-    sort_label = row1[2].selectbox("Sort by", list(SORTS), key="screener_sort")
+    with st.container(key="filters"):
+        row = st.columns([3, 3, 2, 3])
+    query = row[0].text_input("Search", placeholder="Symbol, company or industry", key="screener_query")
+    industry = row[1].selectbox("Industry", ["All"] + INDUSTRIES, key="screener_industry")
+    stage = row[2].selectbox("Stage", ["All"] + [stage_display(s) for s in STAGE_ORDER], key="screener_stage")
+    sort_label = row[3].selectbox("Sort by", list(SORTS), key="screener_sort")
+    with st.expander("More filters"):
+        more = st.columns([4, 3, 3], vertical_alignment="center")
+        actions = more[0].multiselect("Action", ACTION_ORDER, key="screener_action", placeholder="Any label")
+        rs_low, rs_high = more[1].slider("RS between", 1, 99, (1, 99), key="screener_rs")
+        liquid_only = more[2].toggle("Only stocks trading above ₹5 Cr a day", key="screener_liquid", help="Average of the last 20 sessions.")
 
-    # Canonical screens as one click. Each is a composition of published fields
-    # in the source books' own terms — nothing here is a new rule, and the
-    # filters remain presentation only.
-    preset = st.segmented_control(
-        "Preset",
-        list(SCREENER_PRESETS),
-        default="None",
-        key="screener_preset",
-        help="Presets compose existing published fields; they never recompute the RS ranking.",
-    )
-
-    stages = st.segmented_control(
-        "Stage",
-        ["All stages"] + [stage_display(s) for s in STAGE_ORDER],
-        default="All stages",
-        key="screener_stage",
-    )
-    actions = st.segmented_control(
-        "Action", ACTION_ORDER, selection_mode="multi", key="screener_action"
-    )
-    row2 = st.columns([3, 2])
-    rs_low, rs_high = row2[0].slider("RS band", 1, 99, (1, 99), key="screener_rs")
-    liquid_only = row2[1].toggle(
-        "Liquid only (20-session traded value above ₹5 Cr)", key="screener_liquid"
-    )
-    prebreakout = st.toggle(
-        "Show pre-breakout evidence instead of momentum",
-        key="screener_prebreakout",
-        help="Swaps the U/D, extension, 52-week range and 3-month columns for the v2.2 "
-             "contraction, volume dry-up, pivot distance and trend-template columns.",
-    )
-
-    view = DATA.copy()
-    if preset and preset != "None":
-        description, predicate = SCREENER_PRESETS[preset]
-        try:
-            view = predicate(view)
-        except KeyError:
-            # A preset reading v2.2 fields against a v2.1 snapshot.
-            view = view.iloc[0:0]
-            description += " — unavailable until the audit republishes with v2.2 fields."
-        write(f'<div class="ws-note" style="margin:2px 0 8px">{ui.esc(description)}</div>')
+    description, predicate = SCREENER_PRESETS[preset]
+    view = predicate(DATA)
     if industry != "All":
         view = view[view["Industry"].astype(str) == industry]
-    if stages and stages != "All stages":
-        view = view[view["Stage_Label"] == stages.split(" · ")[0]]
+    if stage != "All":
+        view = view[view["Stage_Label"] == stage.split(" · ")[0]]
     if actions:
-        view = view[view["Action"].isin(list(actions))]
-    score = pd.to_numeric(view["RS_Score"], errors="coerce")
-    view = view[score.between(rs_low, rs_high)]
-    if liquid_only and "Liquid_UI_Filter" in view.columns:
-        view = view[view["Liquid_UI_Filter"].fillna(False).astype(bool)]
+        view = view[view["Action"].isin(actions)]
+    if (rs_low, rs_high) != (1, 99):
+        view = view[pd.to_numeric(view["RS_Score"], errors="coerce").between(rs_low, rs_high)]
+    if liquid_only:
+        view = view[flag(view, "Liquid_UI_Filter")]
     if query and query.strip():
-        needle = query.strip().upper()
-        haystack = (
-            view["Symbol"].astype(str).str.upper()
-            + " "
-            + view["Industry"].astype(str).str.upper()
-            + " "
-            + view.get("Company Name", pd.Series("", index=view.index)).astype(str).str.upper()
-        )
-        view = view[haystack.str.contains(needle, na=False, regex=False)]
-
+        text = view["Symbol"].astype(str) + " " + view["Industry"].astype(str)
+        if "Company Name" in view.columns:
+            text = text + " " + view["Company Name"].astype(str)
+        view = view[text.str.upper().str.contains(query.strip().upper(), na=False, regex=False)]
     column, ascending, sort_key = SORTS[sort_label]
     if column in view.columns:
         view = view.sort_values(column, ascending=ascending, na_position="last")
 
-    total = len(view)
-    pages = max(1, math.ceil(total / PAGE_SIZE))
-    page = 1
-    if pages > 1:
-        page = st.columns([1, 4])[0].number_input(
-            f"Page (1–{pages})", min_value=1, max_value=pages, value=1, step=1, key="screener_page"
-        )
-    window = view.iloc[(int(page) - 1) * PAGE_SIZE : int(page) * PAGE_SIZE]
+    total, pages = len(view), max(1, math.ceil(len(view) / PAGE_SIZE))
+    page = min(int(state.get("screener_page", 1)), pages)
+    bar = st.columns([4, 5], vertical_alignment="center")
+    with bar[0]:
+        note(f"<b>{total:,}</b> {'stock' if total == 1 else 'stocks'}. {ui.esc(description)}")
+    with bar[1]:
+        columns = st.segmented_control("Columns", list(COLUMN_SETS), default="Returns", key="screener_columns", label_visibility="collapsed") or "Returns"
+    stock_table(view.iloc[(page - 1) * PAGE_SIZE : page * PAGE_SIZE], COLUMN_SETS[columns], sort_key)
 
-    shown = f"{len(window):,} of {total:,}" if pages > 1 else f"{total:,}"
-    write(
-        f'<div class="ws-note" style="margin:2px 0 10px">Showing <b style="color:var(--ink)">{shown}</b> '
-        f"stocks · sorted by {ui.esc(sort_label.lower())} · Action is the guide interpretation of the "
-        "evidence to its left, never a substitute for it.</div>"
-    )
-    columns = (
-        ("symbol", "trend", "rs", "stage", "action",
-         "rsline", "contraction", "dryup", "pivot", "template")
-        if prebreakout
-        else None
-    )
-    write(ui.screener_table(window, cached_sparklines(), columns=columns, sorted_by=sort_key))
-    st.download_button(
-        "Download these results (CSV)",
-        view.to_csv(index=False).encode("utf-8"),
-        file_name="rs-stages-screener.csv",
-        mime="text/csv",
-        key="screener_csv",
-        help=f"All {total:,} filtered rows, not just this page.",
-    )
+    foot = st.columns([2, 5, 3], vertical_alignment="bottom")
+    if pages > 1:
+        state["screener_page"] = page
+        foot[0].number_input(f"Page, of {pages}", min_value=1, max_value=pages, step=1, key="screener_page")
+    foot[2].download_button(f"Download all {total:,} (CSV)", view.to_csv(index=False).encode("utf-8"), file_name="rs-stages-stocks.csv",
+                            mime="text/csv", key="screener_csv", width="stretch")
     if cached_panel()[0] is None:
-        st.write("")
         missing("panel")
 
 
@@ -659,821 +503,586 @@ def page_screener() -> None:
 INDUSTRY_SORTS = {
     "Median RS (high to low)": ("Median_RS", False),
     "Median RS (low to high)": ("Median_RS", True),
-    "Participation": ("Participation_Pct", False),
+    "Share above 30-week line": ("Participation_Pct", False),
     "Median 3-month return": ("Median_R3M", False),
-    "Stocks (most first)": ("Stocks", False),
+    "Number of stocks": ("Stocks", False),
     "Industry (A–Z)": ("Industry", True),
 }
 
 
 def page_industries() -> None:
-    heading(
-        "Industry strength",
-        "Where is leadership concentrated? Industry is exactly the NSE constituent CSV's Industry "
-        "field — it is never remapped. Aggregates are descriptive; the Action label is always "
-        "produced at stock level.",
-    )
     industries = industry_leadership(DATA)
     if industries.empty:
-        write(ui.missing_notice("No industry data.", "The snapshot carries no Industry field."))
+        heading("Industries")
+        write(ui.missing_notice("No industry data", "The snapshot carries no Industry field."))
         return
+    enough = industries[industries["Stocks"] >= MIN_INDUSTRY]
+    top, bottom = enough["Industry"].iloc[0], enough["Industry"].iloc[-1]
+    heading("Industries", f"{ui.esc(top)} is the strongest and {ui.esc(bottom)} the weakest, by the middle stock's relative strength.")
 
-    leaders = ", ".join(industries.head(3)["Industry"].astype(str))
-    write(
-        ui.card(
-            f'Leadership sits in <b>{ui.esc(leaders)}</b>, ranked by median RS across '
-            f'<span class="num">{len(industries)}</span> industries covering '
-            f'<span class="num">{int(industries["Stocks"].sum()):,}</span> stocks.',
-            extra_class="lift",
-            style="font-size:13.5px",
-        )
-    )
-    st.write("")
-
-    controls = st.columns([2, 2])
+    controls = st.columns(2)
     sort_label = controls[0].selectbox("Sort by", list(INDUSTRY_SORTS), key="industry_sort")
-    names = ["None"] + industries["Industry"].astype(str).tolist()
-    selected = controls[1].selectbox("Show stocks in", names, key="industry_pick")
-
+    selected = controls[1].selectbox("Show stocks in", ["None"] + industries["Industry"].astype(str).tolist(), key="industry_pick")
     column, ascending = INDUSTRY_SORTS[sort_label]
-    if column in industries.columns:
-        industries = industries.sort_values(column, ascending=ascending, na_position="last")
-    write(ui.industry_table(industries.reset_index(drop=True)))
 
-    # Drill-down: the constituents of one industry, without leaving the page.
-    if selected and selected != "None":
-        members = DATA[DATA["Industry"].astype(str) == selected]
-        members = members.sort_values("RS_Score", ascending=False, na_position="last")
-        st.write("")
-        stage_counts = {
-            f"Stage {n}": int((members["Stage_Label"] == f"Stage {n}").sum()) for n in (1, 2, 3, 4)
-        }
-        write(
-            f'<div class="ws-eyebrow" style="margin-bottom:8px">{ui.esc(selected)} · '
-            f'{len(members):,} stocks</div>'
-        )
-        write(ui.card(ui.posture_bar(stage_counts, f"Stage posture in {selected}")))
-        st.write("")
-        write(
-            ui.screener_table(
-                members.head(PAGE_SIZE), cached_sparklines(), sorted_by="rs"
-            )
-        )
+    if selected != "None":
+        members = DATA[DATA["Industry"].astype(str) == selected].sort_values("RS_Score", ascending=False, na_position="last")
+        section(f"{selected}, {len(members):,} {'stock' if len(members) == 1 else 'stocks'}", "Filter them", ui.query_href(view="Screener", industry=selected))
+        write(f'<div class="ws-h3">Stages in {ui.esc(selected)}</div>'
+              + ui.stage_bar({s: int((members["Stage_Label"] == s).sum()) for s in STAGE_ORDER}, links=False))
+        stock_table(members.head(PAGE_SIZE), sorted_by="rs", label=f"Stocks in {selected}")
         if len(members) > PAGE_SIZE:
-            write(
-                f'<div class="ws-note" style="margin-top:8px">Showing the '
-                f'{PAGE_SIZE} highest-RS names. '
-                f'<a target="_self" href="{ui.query_href(view="Screener", industry=selected)}" '
-                f'style="color:var(--ink);font-weight:600">'
-                f"Open all {len(members):,} in the Screener →</a></div>"
-            )
+            note(f"The {PAGE_SIZE} strongest are shown.")
+        section("All industries")
+
+    write(ui.industry_table(enough.sort_values(column, ascending=ascending, na_position="last")))
+    few = industries[industries["Stocks"] < MIN_INDUSTRY]
+    if len(few):
+        with st.expander(f"{len(few)} industries with fewer than {MIN_INDUSTRY} stocks"):
+            write(ui.industry_table(few))
+            note("Too few stocks for a fair ranking, so they are kept apart.")
 
 
 # --- Market -----------------------------------------------------------------
 def page_market() -> None:
-    heading(
-        "Market regime",
-        "How broad is participation across the Nifty Total Market universe? Every measure below is "
-        "a count of the same locked per-stock fields the Screener shows.",
-    )
-    write(regime_card(link=False))
-    st.write("")
-
-    cards = [
-        ui.stat_card(
-            "Above the 30-week line",
-            fmt_pct(BREADTH["pct_above_ma_30w"], 0, signed=False).rstrip("%"),
-            suffix="%",
-            note=f"{BREADTH['above_ma_30w']:,} of {BREADTH['classified']:,} classified",
-            color=POSITIVE if BREADTH["pct_above_ma_30w"] >= 60 else "var(--ink)",
-        )
-    ]
+    history = breadth_frame()
+    heading("Market overview", "How many stocks are taking part. It describes the market up to the last close; it does not predict direction.")
+    cards = [ui.stat_card("Above the 30-week line", fmt_pct(BREADTH["pct_above_ma_30w"], 0, signed=False), note=f"{BREADTH['above_ma_30w']:,} stocks")]
     if BREADTH["has_ma_10w"]:
-        cards.append(
-            ui.stat_card(
-                "Above the 10-week line",
-                fmt_pct(BREADTH["pct_above_ma_10w"], 0, signed=False).rstrip("%"),
-                suffix="%",
-                note="shorter-term participation",
-            )
-        )
-    cards.append(
-        ui.stat_card(
-            "Within 3% of the 52-week high",
-            f"{BREADTH['near_52w_high']:,}",
-            note=f"{BREADTH['breakout_confirmed']:,} breakouts confirmed",
-            color=POSITIVE,
-        )
-    )
-    cards.append(
-        ui.stat_card(
-            "RS leadership / lagging",
-            f"{BREADTH.get('rs_leaders', 0):,}",
-            suffix=f" / {BREADTH.get('rs_lagging', 0):,}",
-            note="RS 80+ versus RS below 50",
-        )
-    )
-    write(ui.stat_row(cards))
-
-    st.write("")
-    write(ui.card(ui.posture_bar(BREADTH["stages"], "Stage posture across the universe")))
-
-    st.write("")
-    if SNAP.breadth is None or SNAP.breadth.empty:
-        missing("breadth")
-    else:
-        history = SNAP.breadth
-
-        def series(column):
-            return [
-                {"time": pd.Timestamp(r["Date"]).strftime("%Y-%m-%d"), "value": float(r[column])}
-                for _, r in history.iterrows()
-                if column in history.columns and pd.notna(r.get(column))
-            ]
-
-        benchmark = series("Benchmark_Close")
-        ticker = (
-            str(history["Benchmark_Ticker"].dropna().iloc[-1])
-            if "Benchmark_Ticker" in history.columns and history["Benchmark_Ticker"].notna().any()
-            else ""
-        )
-        legend = (
-            '<span class="item"><span style="width:14px;height:2.5px;background:#2D6CDF"></span>'
-            "Above 30-week</span>"
-            '<span class="item"><span style="width:14px;height:2.5px;background:#9DBDF0"></span>'
-            "Above 10-week</span>"
-        )
-        if benchmark:
-            legend += (
-                '<span class="item"><span style="width:14px;height:0;border-top:2px dashed '
-                f'#1a1d21"></span>Nifty 500{" · " + ui.esc(ticker) if ticker else ""}</span>'
-            )
-        detail = (
-            f"{len(history)} completed sessions, each counted as of that session. The series is a "
-            "stack of point-in-time counts, not one snapshot projected backwards."
-        )
-        if benchmark:
-            detail += (
-                " Breadth is a percentage on the left axis; the index is a price level on the "
-                "right. The index tracks 500 companies while breadth tracks the whole Nifty Total "
-                "Market universe, so a divergence can be composition rather than market behaviour."
-            )
-        write(
-            ui.card(
-                '<div style="display:flex;align-items:center;justify-content:space-between;'
-                'flex-wrap:wrap;gap:8px;margin-bottom:6px">'
-                '<span style="font-size:13px;font-weight:700">Participation trend</span>'
-                f'<span class="ws-legend">{legend}</span></div>'
-                f'<div class="ws-note">{detail}</div>'
-            )
-        )
-        _line_chart(series("Pct_Above_MA_30W"), series("Pct_Above_MA_10W"), benchmark)
-        if not benchmark:
-            st.write("")
-            write(
-                ui.missing_notice(
-                    "No benchmark index in this snapshot",
-                    "The breadth history carries no index column, so only participation is drawn. "
-                    "Re-run the Real Data Research Audit to publish it alongside breadth.",
-                )
-            )
-
-
-def _line_chart(
-    series_30w: list[dict], series_10w: list[dict], benchmark: list[dict] | None = None
-) -> None:
-    """Participation trend, with the benchmark index on its own axis.
-
-    Breadth is a percentage and an index is a price level; sharing one scale
-    would flatten whichever has the smaller range into a straight line, so the
-    index gets the right-hand axis and breadth keeps the left.
-    """
-    series = [
-        {"data": series_30w, "color": "#2D6CDF", "last_value": True, "scale": "left"},
-        {"data": series_10w, "color": "#9DBDF0", "scale": "left"},
+        cards.append(ui.stat_card("Above the 10-week line", fmt_pct(BREADTH["pct_above_ma_10w"], 0, signed=False), note=f"{BREADTH['above_ma_10w']:,} stocks"))
+    cards += [
+        ui.stat_card("Near a 52-week high", f"{BREADTH['near_52w_high']:,}", note="within 3% of it"),
+        ui.stat_card("Broke out today", f"{BREADTH['breakout']:,}", note="Stage 2, on heavy volume"),
+        ui.stat_card("Heavy selling", f"{BREADTH['distribution']:,}", note="up/down volume below 0.7"),
     ]
-    if benchmark:
-        series.append(
-            {"data": benchmark, "color": "#1a1d21", "dashed": True, "last_value": True,
-             "scale": "right"}
-        )
-    st.iframe(
-        charts.line_chart(
-            series,
-            element_id="breadth",
-            height=280,
-            unavailable="The participation trend could not be drawn in this environment.",
-        ),
-        height=296,
+    write(ui.stat_row(cards))
+    section("Stages")
+    write(ui.stage_bar(BREADTH["stages"]))
+    note(f'<div style="margin-top:10px">{stage_gap()}</div>')
+
+    if history is None:
+        missing("breadth")
+        return
+    section("Taking part, and the index")
+    index = points(history, "Benchmark_Close")
+    draw(
+        [
+            {"data": points(history, "Pct_Above_MA_30W", 1), "name": "Above 30-week line", "color": charts.SERIES[0], "unit": "%", "digits": 0},
+            {"data": points(history, "Pct_Above_MA_10W", 1), "name": "Above 10-week line", "color": charts.SERIES[1], "unit": "%", "digits": 0},
+            {"data": index, "name": "Nifty 500 (lower panel)", "color": charts.INK, "digits": 0, "pane": 1},
+        ],
+        "breadth", 440 if index else 320,
     )
+    note(f"{len(history)} sessions, each counted with what was known that day. The Nifty 500 follows 500 companies and the counts cover the "
+         "whole Nifty Total Market index, so the two can part ways without anything being wrong.")
+    if not index:
+        write(ui.missing_notice("No index in this snapshot", "Only the share of stocks is drawn. The next nightly update should add the Nifty 500."))
 
 
-# --- Movers -----------------------------------------------------------------
+# --- What changed -----------------------------------------------------------
+RS_GROUP = "Largest RS changes"
+CHANGE_NAMES = {
+    "Entered Stage 2 — Advancing": "Started advancing", "Left Stage 2 — Advancing": "Stopped advancing", "Entered Stage 4 — Declining": "Started declining",
+    "New breakout": "Broke out", "Newly confirmed breakout": "Breakout confirmed", "Left the buy range": "Left buy range",
+    "Reclaimed the 10-week line": "Back above 10-week line", "Lost the 10-week line": "Below 10-week line",
+    "Moved within 3% of the 52-week high": "Near 52-week high", "Newly extended beyond 20%": "Far above 30-week line",
+    "New distribution warning": "Heavy selling", "Distribution warning cleared": "Heavy selling ended", "Action changed": "Action label changed",
+}
+
+
 def page_movers() -> None:
-    previous_date = SNAP.previous_date
-    heading(
-        "What changed",
-        f"Structural changes between {ui.esc(fmt_date(previous_date))} and "
-        f"{ui.esc(fmt_date(SNAP.decision_date))}. Every group is a set difference between two "
-        "completed-session snapshots run through the identical pipeline."
-        if previous_date is not None
-        else "Structural changes between the two most recent completed sessions.",
-    )
+    if SNAP.previous_date is None:
+        heading("What changed")
+    else:
+        heading("What changed", f"Between the closes on {fmt_date(SNAP.previous_date)} and {fmt_date(SNAP.decision_date)}.")
     if missing("previous"):
         return
-
     groups = transitions(DATA, SNAP.previous)
-    if not groups:
-        write(ui.card('<div class="ws-note">Nothing changed state between the two sessions.</div>'))
+    movers = rs_movers(DATA, SNAP.previous, count=20)
+    breakout, confirmed = groups.get("New breakout"), groups.get("Newly confirmed breakout")
+    if breakout and confirmed and list(breakout["rows"]["Symbol"]) == list(confirmed["rows"]["Symbol"]):
+        groups.pop("Newly confirmed breakout")
+        breakout["description"] += " All of them also have up/down volume above 1.3, which confirms it."
+    options = list(groups) + ([RS_GROUP] if len(movers) else [])
+    if not options:
+        write(ui.missing_notice("Nothing changed", "No stock changed stage, label or position between the two closes."))
         return
+    counts = {k: len(v["rows"]) for k, v in groups.items()} | {RS_GROUP: len(movers)}
+    if state.get("movers_group") not in options:
+        state["movers_group"] = options[0]
+    pick = st.segmented_control("Change", options, key="movers_group", format_func=lambda k: f"{CHANGE_NAMES.get(k, k)} ({counts[k]})") or options[0]
 
-    # Group labels carry our locked Stage vocabulary; they are not lower-cased,
-    # because "stage 2 — advancing" is not the name of anything in this system.
-    parts = [
-        f'<b class="num">{len(payload["rows"])}</b> {ui.esc(label)}'
-        for label, payload in groups.items()
+    if pick == RS_GROUP:
+        note("RS is a rank against all other stocks, so this is a change in place, not a return.")
+        write(ui.table(
+            [("Stock", False), ("Before", True), ("Now", True), ("Change", True), ("Stage", False)],
+            [[ui.symbol_cell(r["Symbol"], r.get("Company Name")), fmt_rs(r["RS_Previous"]), fmt_rs(r["RS_Score"]),
+              ui.signed(f"{r['RS_Change']:+.0f}", r["RS_Change"]), ui.stage_cell(r["Stage"])] for _, r in movers.iterrows()],
+            RS_GROUP, hide=(4,),
+        ))
+        return
+    rows = groups[pick]["rows"]
+    note(ui.esc(groups[pick]["description"]))
+    write(change_table(rows.head(MOVERS_INLINE), pick))
+    if len(rows) > MOVERS_INLINE:
+        with st.expander(f"Show the remaining {len(rows) - MOVERS_INLINE:,}"):
+            write(change_table(rows.iloc[MOVERS_INLINE:], pick))
+
+
+def change_table(rows: pd.DataFrame, label: str) -> str:
+    days = cached_days()
+    if "Stage_To" in rows.columns:
+        before, after = (lambda r: ui.stage_cell(r["Stage_From"])), (lambda r: ui.stage_cell(r["Stage_To"]))
+    elif "Action_To" in rows.columns:
+        before, after = (lambda r: ui.action_chip(r["Action_From"])), (lambda r: ui.action_chip(r["Action_To"]))
+    else:
+        before = after = None
+    cells = [
+        [ui.symbol_cell(r["Symbol"], r.get("Company Name"))]
+        + ([before(r), after(r)] if before else [ui.stage_cell(r["Stage"])])
+        + [ui.signed(fmt_return(days.get(r["Symbol"])), days.get(r["Symbol"])), ui.rs_cell(r["RS_Score"]),
+           ui.signed(fmt_pct(r["Ext_Pct"]), r["Ext_Pct"]), f'<span class="ws-clip">{ui.esc(r["Industry"])}</span>']
+        for _, r in rows.iterrows()
     ]
-    write(
-        ui.card(
-            f'Of <span class="num">{len(DATA):,}</span> stocks: ' + " · ".join(parts) + ".",
-            extra_class="lift",
-            style="font-size:13.5px",
-        )
-    )
-
-    for label, payload in groups.items():
-        rows = payload["rows"]
-        kind = "stage" if "Stage_To" in rows.columns else ("action" if "Action_To" in rows.columns else "flag")
-        color = (
-            POSITIVE
-            if any(w in label for w in ("Entered Stage 2", "New breakout", "Newly confirmed", "Reclaimed", "cleared", "within 3%"))
-            else NEGATIVE
-            if any(w in label for w in ("Stage 4", "Left Stage 2", "Lost", "New distribution"))
-            else CAUTION
-        )
-        st.write("")
-        # Every member is reachable. The first page is inline; the remainder
-        # goes behind an expander so a group of a hundred names does not bury
-        # the groups beneath it.
-        head, tail = rows.head(MOVERS_INLINE), rows.iloc[MOVERS_INLINE:]
-        write(
-            ui.card(
-                '<div style="display:flex;align-items:center;gap:8px;margin-bottom:2px;flex-wrap:wrap">'
-                f'{ui.dot(color, 9)}<span style="font-size:14.5px;font-weight:700">{ui.esc(label)}</span>'
-                f'<span class="num" style="font-size:12.5px;color:var(--faint)">{len(rows)}</span>'
-                f'<span style="margin-left:auto;font-size:12px;color:var(--sub)">'
-                f'{ui.esc(payload["description"])}</span></div>'
-                + ui.transition_rows(head, kind),
-                style="padding:14px 16px 8px",
-            )
-        )
-        if not tail.empty:
-            with st.expander(f"Show the remaining {len(tail):,} in “{label}”"):
-                write(ui.card(ui.transition_rows(tail, kind), style="padding:4px 16px 8px"))
-
-    movers = rs_movers(DATA, SNAP.previous, count=12)
-    if not movers.empty:
-        st.write("")
-        rows = "".join(
-            f'<a class="ws-shelf" target="_self" href="{ui.stock_href(r["Symbol"])}" '
-            f'style="text-decoration:none;color:var(--ink)">'
-            f'<span style="font-weight:700;font-size:14px;min-width:110px">{ui.esc(r["Symbol"])}</span>'
-            f'<span class="num" style="font-size:12.5px;color:var(--sub);flex:1 1 120px">'
-            f'{fmt_rs(r["RS_Previous"])} → <b style="color:var(--ink)">{fmt_rs(r["RS_Score"])}</b></span>'
-            f'<span class="num" style="font-weight:700;font-size:13px;'
-            f'color:{theme.signed_color(r["RS_Change"])}">{r["RS_Change"]:+.0f}</span></a>'
-            for _, r in movers.iterrows()
-        )
-        write(
-            ui.card(
-                '<div style="font-size:14.5px;font-weight:700;margin-bottom:2px">Largest RS rank changes</div>'
-                '<div class="ws-note" style="margin-bottom:4px">RS is a cross-sectional percentile, so a '
-                "change is a change in standing against the universe, not a return.</div>" + rows,
-                style="padding:14px 16px 8px",
-            )
-        )
+    middle = [("Before", False), ("Now", False)] if before else [("Stage", False)]
+    size = 1 + len(middle)
+    hide = ((1,) if before else ()) + (size, size + 2, size + 3)
+    return ui.table([("Stock", False), *middle, ("1 day", True), ("RS", False), ("From 30-week line", True), ("Industry", False)], cells, label, hide=hide)
 
 
 # --- Stock ------------------------------------------------------------------
 def page_stock() -> None:
-    symbols = DATA.sort_values("RS_Score", ascending=False)["Symbol"].dropna().astype(str).tolist()
-    if not symbols:
-        write(ui.missing_notice("No symbols in the snapshot.", "The research snapshot is empty."))
+    symbol = state["symbol"]
+    match = DATA[DATA["Symbol"] == symbol]
+    if match.empty:
+        heading("Stock")
+        write(ui.missing_notice("No stock to show", "Use the search box at the top to find one."))
         return
-    st.selectbox("Symbol", symbols, key="symbol")
-    symbol = st.session_state["symbol"]
-    row = DATA.loc[DATA["Symbol"] == symbol].iloc[0]
-
-    stage = row.get("Stage")
-    color = stage_color(stage)
-    band, band_color = rs_band(row.get("RS_Score"))
+    row = match.iloc[0]
     company = row.get("Company Name")
-
-    price_html = (
-        f'<span class="num" style="font-size:18px;font-weight:800">{fmt_price(row.get("Close"))}</span>'
-        if pd.notna(row.get("Close"))
-        else ""
-    )
-    metrics = [
-        ("RS rank", fmt_rs(row.get("RS_Score")), band, band_color, False),
-        (
-            "Trend health",
-            f"{int(row['Trend_Health'])}/5" if pd.notna(row.get("Trend_Health")) else theme.DASH,
-            "conditions met",
-            "var(--ink)",
-            True,
-        ),
-        (
-            "From 52-week high",
-            fmt_pct(row.get("Pct_From_52W_High")),
-            "adjusted high",
-            theme.signed_color(row.get("Pct_From_52W_High")),
-            True,
-        ),
-    ]
-    metric_html = "".join(
-        f'<div class="ws-metric"><div class="label">{ui.esc(label)}</div>'
-        f'<div class="value{" small" if small else ""} num" style="color:{c}">{ui.esc(value)}</div>'
-        f'<div class="label" style="margin-top:3px">{ui.esc(note)}</div></div>'
-        for label, value, note, c, small in metrics
-    )
-
+    change = cached_days().get(symbol)
+    change_html = f'<small>{ui.signed(fmt_return(change), change)} <span class="dim">1 day</span></small>' if change is not None else ""
     write(
-        '<div style="display:flex;align-items:flex-end;justify-content:space-between;'
-        'flex-wrap:wrap;gap:14px;margin:6px 0 16px">'
-        '<div style="display:flex;align-items:center;gap:14px">'
-        f'<span class="ws-tile" style="width:44px;height:44px;border-radius:12px;font-size:16px;'
-        f'background:{color}14;color:{color}">{ui.esc(theme.initials(symbol))}</span><div>'
-        f'<div style="font-size:24px;font-weight:800;letter-spacing:-.5px">{ui.esc(symbol)}</div>'
-        f'<div style="display:flex;align-items:baseline;gap:8px;margin-top:3px">{price_html}'
-        f'<span style="font-size:12.5px;color:var(--faint)">{ui.esc(company) if pd.notna(company) else ""}</span></div>'
-        f'<div style="display:flex;align-items:center;gap:7px;font-size:13px;color:var(--sub);margin-top:3px">'
-        f'{ui.dot(color)}<span>{ui.esc(stage_display(stage))}</span>'
-        f'<span style="color:var(--faint)">· {ui.esc(row.get("Industry"))} · as of '
-        f'{ui.esc(fmt_date(row.get("Date")))}</span></div></div></div>'
-        f'<div style="display:flex;gap:22px;align-items:flex-end;flex-wrap:wrap">{metric_html}</div></div>'
+        '<div class="ws-stock"><div>'
+        f'<h1 class="ws-page-title">{ui.esc(company if pd.notna(company) else symbol)}</h1>'
+        f'<div class="ws-page-sub">{ui.esc(symbol)} · {ui.esc(row.get("Industry"))} · close on {fmt_date(row.get("Date"))}</div></div>'
+        f'<div class="ws-price num">{fmt_price(row.get("Close"))}{change_html}</div></div>'
     )
-
-    # Action ribbon — the decision, stated with its exact reason.
     action = str(row.get("Action", theme.DASH))
     action_color, action_bg = theme.action_style(action)
     write(
-        f'<div class="ws-ribbon" style="background:{action_bg};border:1px solid {action_color}22;'
-        f'margin-bottom:16px">{ui.dot(action_color, 7)}'
-        f'<span style="font-weight:800;color:{action_color};font-size:14px">{ui.esc(action)}</span>'
-        f'<span style="color:var(--sub)">{ui.esc(row.get("Action_Reason", ""))}</span></div>'
+        f'<div class="ws-verdict" style="background:{action_bg}"><b style="color:{action_color}">{ui.esc(action)}</b>'
+        f'<span>{ui.esc(row.get("Action_Reason", ""))}</span></div>'
     )
 
-    _stock_chart(symbol, row)
+    ext, template = to_float(row.get("Ext_Pct")), to_float(row.get("Trend_Template_Score"))
+    write(ui.fact_grid([
+        ("Stage", ui.stage_cell(row.get("Stage"))),
+        ("Relative strength (1–99)", fmt_rs(row.get("RS_Score"))),
+        ("From 30-week line", f'<span class="warn">{fmt_pct(ext)}</span>' if ext > 20 else ui.signed(fmt_pct(ext), ext)),
+        ("Traded a day", fmt_inr(row.get("AvgValue20"))),
+        *((f"{label} return", ui.signed(fmt_return(row.get(key)), row.get(key)))
+          for label, key in (("3-month", "R3M"), ("6-month", "R6M"), ("9-month", "R9M"), ("1-year", "R12M"))),
+        ("52-week high", fmt_price(row.get("High_52W"))),
+        ("52-week low", fmt_price(row.get("Low_52W"))),
+        ("From 52-week high", ui.signed(fmt_pct(row.get("Pct_From_52W_High")), row.get("Pct_From_52W_High"))),
+        ("Trend template", theme.DASH if math.isnan(template) else f"{int(template)} of 8"),
+    ]))
+    _stock_chart(symbol)
 
-    left, right = st.columns(2, gap="medium")
+    section("Three ways to read it")
+    note("Each box is one author's own test. A tick means the stock meets that condition today.")
+    left, right = st.columns(2, gap="large")
     with left:
-        returns = "".join(
-            f'<div style="text-align:center"><div class="ws-kv-label">{label}</div>'
-            f'<div class="num" style="font-size:15px;font-weight:700;'
-            f'color:{theme.signed_color(to_float(row.get(key)))}">{fmt_return(row.get(key))}</div></div>'
-            for label, key in (("3M", "R3M"), ("6M", "R6M"), ("9M", "R9M"), ("12M", "R12M"))
-        )
-        range_block = ""
-        if pd.notna(row.get("Low_52W")) and pd.notna(row.get("High_52W")):
-            range_block = (
-                '<div class="ws-card-title" style="margin:20px 0 12px">52-week range</div>'
-                '<div style="display:flex;align-items:center;gap:10px">'
-                f'<span class="num" style="font-size:12px;color:var(--sub)">{fmt_price(row.get("Low_52W"))}</span>'
-                + ui.range_track(
-                    row.get("Low_52W"), row.get("Close"), row.get("High_52W"), width=None, caps=False
-                )
-                + f'<span class="num" style="font-size:12px;color:var(--sub)">{fmt_price(row.get("High_52W"))}</span></div>'
-                f'<div class="ws-note" style="margin-top:7px">{fmt_pct(row.get("Pct_From_52W_High"))} '
-                "from its 52-week adjusted high.</div>"
+        write(_author_box("Weinstein", signal_card.weinstein_checklist(row), signal_card.weinstein_line(row)))
+        write(_author_box("O'Neil", signal_card.oneil_checklist(row), signal_card.oneil_line(row)))
+    conditions = [(label, bool(row.get(field, False))) for field, label in TREND_TEMPLATE_CONDITIONS if field in row.index]
+    if conditions:
+        with right:
+            write(_author_box("Minervini trend-template checklist", conditions, signal_card.minervini_line(row)))
+            note("<b>Three of the trend template's eight thresholds are provisional</b>: the 52-week low, 52-week high and RS limits come from "
+                 "Minervini's published template and have not been checked against NSE history.")
+
+    # The one locked decision again, now that its evidence has been seen. Nothing new is computed.
+    lines = [line for line in (signal_card.weinstein_line(row), signal_card.oneil_line(row), signal_card.minervini_line(row)) if line]
+    left, right = st.columns(2, gap="large")
+    if lines:
+        with left:
+            write(
+                '<div class="ws-h2" style="margin:0 0 10px">Bottom line</div>'
+                f'<div class="ws-note"><span class="ws-chip" style="background:{action_bg};color:{action_color}">{ui.esc(action)}</span> '
+                f'{ui.esc(row.get("Action_Reason", ""))}<div style="margin-top:8px">' + "<br>".join(ui.esc(line) for line in lines)
+                + '</div><div style="margin-top:8px">The label comes from Weinstein\'s stage plus O\'Neil\'s strength and buy range. '
+                "Minervini's reading is context, not a vote.</div></div>"
             )
-        write(
-            ui.card(
-                '<div class="ws-card-title">Calendar-month returns</div>'
-                f'<div style="display:flex;justify-content:space-between">{returns}</div>'
-                '<div class="ws-note" style="margin-top:10px">RS blends these as '
-                "0.40×3M + 0.20×6M + 0.20×9M + 0.20×12M, then ranks cross-sectionally.</div>"
-                + range_block
-            )
-        )
-    with right:
-        write(
-            _author_box(
-                "Weinstein", signal_card.weinstein_checklist(row), signal_card.weinstein_line(row)
-            )
-        )
-        st.write("")
-        health_conditions = [
-            (label, bool(row.get(field, False)))
-            for field, label in TREND_HEALTH_CONDITIONS
-            if field in row.index
-        ]
-        write(_author_box("Trend health (our own count)", health_conditions, ""))
-
-    # Extension and structural risk
-    ext = to_float(row.get("Ext_Pct"))
-    ma30 = to_float(row.get("MA_30W"))
-    close = to_float(row.get("Close"))
-    risk = (ma30 / close - 1.0) * 100.0 if math.isfinite(ma30) and math.isfinite(close) and close else math.nan
-    st.write("")
-    write(
-        ui.card(
-            '<div class="ws-card-title">Extension and structural risk</div>'
-            + ui.kv_grid(
-                [
-                    (
-                        "Above the 30-week line",
-                        fmt_pct(ext),
-                        "beyond 20% is a sizing warning" if math.isfinite(ext) else "",
-                        CAUTION if math.isfinite(ext) and ext > 20 else "var(--ink)",
-                    ),
-                    ("30-week line", fmt_price(ma30), "locked calendar-window average", "var(--ink)"),
-                    (
-                        "10-week line",
-                        fmt_price(row.get("MA_10W")),
-                        "shorter reference (v2.1)",
-                        "var(--ink)",
-                    ),
-                    (
-                        "Return to the 30-week line",
-                        fmt_pct(risk),
-                        "if price retraced there",
-                        NEGATIVE if math.isfinite(risk) and risk < 0 else "var(--ink)",
-                    ),
-                ]
-            )
-            + '<div class="ws-note" style="margin-top:12px">These are levels read from the completed '
-            "price series, not targets and not a buy or sell call.</div>"
-        )
-    )
-
-    # Three authorities, three boxes. Weinstein's sits above in the header
-    # row; O'Neil's and Minervini's follow here, each an itemized checklist
-    # plus that authority's own conclusion sentence and nothing else's —
-    # separating them is the point, so a reader can see exactly which
-    # criteria one book's method is satisfying without another's evidence
-    # folded into the same card.
-    st.write("")
-    write('<div class="ws-eyebrow" style="margin-bottom:8px">O\'Neil</div>')
-    write(_author_box("O'Neil", signal_card.oneil_checklist(row), signal_card.oneil_line(row)))
-
-    # v2.2 — Minervini's box, deliberately its own section below: these
-    # fields describe what has *not* happened yet, and mixing them into the
-    # evidence for the current Action would blur the two.
-    _prebreakout_section(row)
-
-    # Cross-authority notes. Section 6 of the guide: when the signals
-    # disagree, or a WAIT is waiting on something specific, or the label
-    # alone misses a timing risk, none of that belongs to one author alone —
-    # it is a statement about how two readings interact, so it sits after
-    # all three boxes rather than inside any single one of them.
-    interaction_notes = "".join(
-        [
-            ui.signal_note("wait", signal_card.wait_note(row, action)),
-            ui.signal_note("conflict", signal_card.conflict_note(row)),
-            ui.signal_note("caution", signal_card.caution_note(row)),
-        ]
-    )
-    if interaction_notes:
-        st.write("")
-        write('<div class="ws-eyebrow" style="margin-bottom:8px">Where the readings interact</div>')
-        write(ui.card(interaction_notes))
-
-    # Bottom line — the same Action label and reason already shown in the
-    # ribbon at the top, restated now that all three boxes have been seen.
-    # Nothing new is computed here: it is the one locked decision, quoted
-    # alongside each authority's own conclusion sentence. Minervini's line
-    # is shown for context, not as a vote — action_for() in actions.py never
-    # reads a v2.2 field, so a trend-template pass or a contraction setup
-    # can sit beside any Action label at all, including WAIT or SELL.
-    author_lines = [
-        line
-        for line in [
-            signal_card.weinstein_line(row),
-            signal_card.oneil_line(row),
-            signal_card.minervini_line(row),
-        ]
-        if line
-    ]
-    if author_lines:
-        st.write("")
-        write('<div class="ws-eyebrow" style="margin-bottom:8px">Bottom line</div>')
-        quotes = "".join(
-            f'<div class="ws-note" style="margin-top:6px">{ui.esc(line)}</div>' for line in author_lines
-        )
-        write(
-            ui.card(
-                f'<div class="ws-ribbon" style="background:{action_bg};'
-                f'border:1px solid {action_color}22;margin:0 0 2px">'
-                f'{ui.dot(action_color, 7)}<span style="font-weight:800;color:{action_color};'
-                f'font-size:14px">{ui.esc(action)}</span>'
-                f'<span style="color:var(--sub)">{ui.esc(row.get("Action_Reason", ""))}</span></div>'
-                + quotes
-                + '<div class="ws-note" style="margin-top:10px">Action is Weinstein\'s stage gated by '
-                "O'Neil's strength and buy range — the two authorities whose evidence decides it. "
-                "Minervini's reading above is context, not a vote.</div>"
-            )
-        )
-
-    # The remaining locked fields the Action spec requires exposed, grouped by
-    # the measure each belongs to rather than dumped as one flat list.
-    st.write("")
-    write('<div class="ws-eyebrow" style="margin-bottom:8px">Calculation detail</div>')
-    write(
-        ui.evidence_grid(
-            [
-                ui.evidence_card(
-                    "Leadership",
-                    [
-                        ("RS blend", fmt_number(row.get("RS_Blend"), 4),
-                         "0.40×3M + 0.20×6M + 0.20×9M + 0.20×12M, before ranking."),
-                        ("3M / 6M", " / ".join(fmt_return(row.get(k)) for k in ("R3M", "R6M")),
-                         "Calendar-month returns to the latest completed session."),
-                        ("9M / 12M", " / ".join(fmt_return(row.get(k)) for k in ("R9M", "R12M")),
-                         "Referenced to the last session on or before each calendar date."),
-                    ],
-                ),
-                ui.evidence_card(
-                    "Trend structure",
-                    [
-                        ("30-week line", fmt_price(row.get("MA_30W")),
-                         "Average of every valid session in a 30-calendar-week window."),
-                        ("10-week line", fmt_price(row.get("MA_10W")),
-                         "Same construction, shorter window. Not a Stage input."),
-                        ("50-session average", fmt_price(row.get("SMA_50")),
-                         "Mean close over the latest 50 completed sessions."),
-                        ("Below the 50-session average", ui.state_pill(row.get("Below_50DMA"), "warn"),
-                         "A timing warning; it does not reclassify Stage."),
-                        ("30-week slope", fmt_pct(row.get("MA_30W_Slope_10S_Pct")),
-                         "Change in the 30-week line over the latest 10 completed sessions."),
-                    ],
-                ),
-                ui.evidence_card(
-                    "Volume and momentum",
-                    [
-                        ("Volume ratio", fmt_ratio(row.get("Volume_Ratio")),
-                         "Latest session's volume against the prior-50 baseline."),
-                        ("Weekly volume ratio", fmt_ratio(row.get("Volume_Ratio_4W")),
-                         "Latest five sessions over the weekly average of the 20 before. Weinstein wants 2×."),
-                        ("Mansfield relative strength", fmt_pct(row.get("Mansfield_RS")),
-                         "Weinstein's measure: the RS line against its own 52-week average."),
-                        ("U/D ratio", fmt_ratio(row.get("U_D")),
-                         "Up-day volume over down-day volume, 50 sessions; below 0.7 is distribution."),
-                        ("Near the 52-week high", ui.state_pill(row.get("Near_52W_High"), "good"),
-                         "Within 3% of the 52-week high."),
-                    ]
-                    + (
-                        [
-                            ("RS line", fmt_number(row.get("RS_Line"), 4),
-                             "Close ÷ Nifty 500 on the sessions both actually traded."),
-                            ("52-week RS line high", fmt_number(row.get("RS_Line_High_52W"), 4),
-                             "Maximum RS line over the trailing 52 calendar weeks."),
-                        ]
-                        if "RS_Line" in row.index
-                        else []
-                    ),
-                ),
-                ui.evidence_card(
-                    "52-week range",
-                    [
-                        ("52-week high", fmt_price(row.get("High_52W")),
-                         "Maximum adjusted High over 52 calendar weeks, 200 sessions minimum."),
-                        ("52-week low", fmt_price(row.get("Low_52W")),
-                         "Minimum adjusted Low over the same window."),
-                        ("Breakout", ui.state_pill(row.get("Breakout"), "good"),
-                         "Stage 2, closed above the prior 50-session high, volume ratio above 1.5."),
-                        ("Confirmed", ui.state_pill(row.get("Breakout_Confirmed"), "good"),
-                         "The breakout, plus U/D above 1.3. Never collapsed into one state."),
-                        ("In buy range", ui.state_pill(row.get("In_Buy_Range"), "good"),
-                         "Broke out in the last 10 sessions and is 0 to 5% past that pivot."),
-                    ],
-                ),
-                ui.evidence_card(
-                    "Liquidity",
-                    [
-                        ("20-session traded value", fmt_inr(row.get("AvgValue20")),
-                         "Mean of close × volume over the latest 20 completed sessions."),
-                        ("Liquid", ui.state_pill(row.get("Liquid_UI_Filter"), "neutral"),
-                         "Above ₹5 crore. A screener filter only; it never re-ranks RS."),
-                        ("Decision date", fmt_date(row.get("Date")),
-                         "The latest completed session before the upcoming decision session."),
-                    ],
-                ),
-            ]
-        )
-    )
-    write(
-        '<div class="ws-note" style="margin-top:12px">Action interprets this evidence; it never '
-        "replaces or hides it. Stage describes where price sits against its own 30-week line. "
-        "Relative strength describes how the stock ranks against the rest of the universe. A "
-        "stock can turn up structurally while still lagging, and the card says so.</div>"
-    )
+    notes = "".join([
+        ui.signal_note("wait", signal_card.wait_note(row, action)),
+        ui.signal_note("conflict", signal_card.conflict_note(row)),
+        ui.signal_note("caution", signal_card.caution_note(row)),
+    ])
+    if notes:
+        with right:
+            write('<div class="ws-h2" style="margin:0 0 6px">Where the readings interact</div>' + notes)
+    with st.expander("All numbers for this stock"):
+        write(_all_numbers(row))
 
 
 def _author_box(title: str, conditions: list[tuple[str, bool]], conclusion: str) -> str:
-    """One authority's evidence: its own itemized checklist plus its own conclusion.
+    """One author's evidence: their own checklist and their own conclusion, nobody else's.
 
-    Each authority gets a separate box rather than one flat signal card mixing
-    all three, so a reader can see exactly which criteria one book's method
-    is satisfying without the others' evidence in between. The conclusion is
-    not free text: it is built in signal_card.py from the row's own values
-    (weinstein_line / oneil_line / minervini_line), so it can only ever name a
-    criterion the checklist above it already shows as met.
+    The conclusion is not free text: signal_card.py builds it from the row's own
+    values, so it can only name a criterion the checklist already shows as met.
     """
-    met = sum(1 for _, passed in conditions if passed)
-    body = (
-        ui.checklist(conditions)
-        if conditions
-        else '<div class="ws-note">The snapshot does not carry the checklist fields.</div>'
-    )
-    footer = (
-        f'<div class="ws-note" style="margin-top:10px">{ui.esc(conclusion)}</div>'
-        if conclusion
-        else ""
-    )
-    count = f'<span class="num" style="color:var(--faint);font-weight:600">{met}/{len(conditions)}</span>' if conditions else ""
-    return ui.card(
-        f'<div class="ws-card-title" style="display:flex;align-items:center;gap:6px">'
-        f'{ui.esc(title)}{count}</div>{body}{footer}'
+    met = sum(passed for _, passed in conditions)
+    closing = f'<div class="ws-note" style="margin-top:10px">{ui.esc(conclusion)}</div>' if conclusion else ""
+    return (
+        f'<div class="ws-box"><div class="ws-card-title"><div>{ui.esc(title)}</div><span class="num">{met}/{len(conditions)}</span></div>'
+        f"{ui.checklist(conditions)}{closing}</div>"
     )
 
 
-def _prebreakout_section(row: pd.Series) -> None:
-    """v2.2 §4.1, §5.1, §10.4-10.6, §11.1 for one stock.
-
-    Rendered only when the snapshot actually carries these fields. A snapshot
-    published before v2.2 shows nothing here rather than a grid of em dashes,
-    which would suggest the stock lacks the structure rather than the audit
-    lacking the columns.
-    """
-    if not SNAP.has("Contraction_Ratio", "Trend_Template_Score"):
-        return
-
-    st.write("")
-    write('<div class="ws-eyebrow" style="margin-bottom:8px">Minervini</div>')
-    write(
-        '<div class="ws-note" style="margin-bottom:10px">Before the move — everything else on '
-        "this page measures what has already happened; this is the structure Minervini looks "
-        "for before a stock breaks out.</div>"
-    )
-
-    def num(value, suffix="", digits=2, absent="—"):
-        v = pd.to_numeric(value, errors="coerce")
-        return absent if pd.isna(v) else f"{v:,.{digits}f}{suffix}"
-
-    ratio = pd.to_numeric(row.get("Contraction_Ratio"), errors="coerce")
-    dryup = pd.to_numeric(row.get("Volume_DryUp"), errors="coerce")
-    to_pivot = pd.to_numeric(row.get("Pct_To_Pivot"), errors="coerce")
-    score = pd.to_numeric(row.get("Trend_Template_Score"), errors="coerce")
-    readiness = pd.to_numeric(row.get("Stage1_Readiness"), errors="coerce")
-
+def _all_numbers(row: pd.Series) -> str:
+    """Every published field behind the page, each with its definition."""
+    health = [(label, bool(row.get(field, False))) for field, label in TREND_HEALTH_CONDITIONS if field in row.index]
+    ma30, close = to_float(row.get("MA_30W")), to_float(row.get("Close"))
+    back = (ma30 / close - 1) * 100 if close else math.nan
+    readiness = to_float(row.get("Stage1_Readiness"))
     cards = [
-        ui.evidence_card(
-            "Contraction and volume",
-            [
-                ("Range vs base start", num(ratio, "×"),
-                 "good" if pd.notna(ratio) and ratio <= 0.60 else "neutral"),
-                ("Volume dry-up", num(dryup, "×"),
-                 "good" if pd.notna(dryup) and dryup <= 0.80 else "neutral"),
-                ("Tighter steps, of 4", num(row.get("VCP_Contractions"), digits=0), "neutral"),
-                ("ATR", num(row.get("ATR_Pct"), "%", 1), "neutral"),
-                ("Setup", "Yes" if bool(row.get("VCP_Setup")) else "No",
-                 "good" if bool(row.get("VCP_Setup")) else "neutral"),
-            ],
-        ),
-        ui.evidence_card(
-            "Pivot and template",
-            [
-                ("Pivot it broke out of, last 10 sessions", num(row.get("Breakout_Pivot"), absent="None"), "neutral"),
-                ("Next pivot, prior 50-session high", num(row.get("VCP_Pivot")), "neutral"),
-                (
-                    "Distance to the next pivot",
-                    "Through it" if pd.notna(to_pivot) and to_pivot < 0 else num(to_pivot, "%", 1),
-                    "good" if pd.notna(to_pivot) and to_pivot <= 3.0 else "neutral",
-                ),
-                (
-                    "Trend template",
-                    "—" if pd.isna(score) else f"{int(score)} of 8",
-                    "good" if pd.notna(score) and score == 8 else "neutral",
-                ),
-                (
-                    "Stage 1 readiness",
-                    "Not applicable" if pd.isna(readiness) else f"{int(readiness)} of 5",
-                    "good" if pd.notna(readiness) and readiness >= 4 else "neutral",
-                ),
-            ],
-        ),
+        ui.evidence_card("Strength", [
+            ("RS blend", fmt_number(row.get("RS_Blend"), 4), "0.40 × 3M + 0.20 × 6M + 0.20 × 9M + 0.20 × 12M return, before ranking."),
+            ("Mansfield relative strength", fmt_pct(row.get("Mansfield_RS")), "Weinstein's measure: the RS line against its own 52-week average."),
+            ("RS line", fmt_number(row.get("RS_Line"), 4), "Close ÷ Nifty 500, on days both traded."),
+            ("RS line, 52-week high", fmt_number(row.get("RS_Line_High_52W"), 4), "Highest RS line in 52 calendar weeks."),
+        ]),
+        ui.evidence_card("Averages", [
+            ("30-week line", fmt_price(ma30), "Average close over 30 calendar weeks."),
+            ("Move back to the 30-week line", fmt_pct(back), "What the price would have to do to return there."),
+            ("30-week slope", fmt_pct(row.get("MA_30W_Slope_10S_Pct")), "Change in that line over 10 sessions."),
+            ("10-week line", fmt_price(row.get("MA_10W")), "Same method, shorter. Not used for the stage."),
+            ("50-session average", fmt_price(row.get("SMA_50")), "Average of the last 50 closes."),
+            ("Below the 50-session average", ui.state_pill(row.get("Below_50DMA"), "warn"), "Turns a BUY into a HOLD. Does not change the stage."),
+        ]),
+        ui.evidence_card("Volume", [
+            ("Volume ratio", fmt_ratio(row.get("Volume_Ratio")), "Last session against the average of the 50 before."),
+            ("Weekly volume ratio", fmt_ratio(row.get("Volume_Ratio_4W")), "Last five sessions against a usual week. Weinstein wants 2×."),
+            ("U/D ratio", fmt_ratio(row.get("U_D")), "Volume on rising days over volume on falling days, 50 sessions. Below 0.7 is heavy selling."),
+            ("Trades above ₹5 Cr a day", ui.state_pill(row.get("Liquid_UI_Filter"), "neutral"), "A filter only. It never changes a rank."),
+        ]),
+        ui.evidence_card("Breakout", [
+            ("Breakout", ui.state_pill(row.get("Breakout"), "good"), "Stage 2, close above the high of the 50 sessions before, volume above 1.5×."),
+            ("Confirmed", ui.state_pill(row.get("Breakout_Confirmed"), "good"), "The breakout, plus U/D above 1.3."),
+            ("In buy range", ui.state_pill(row.get("In_Buy_Range"), "good"), "Broke out in the last 10 sessions and is 0 to 5% past that level."),
+            ("Level it broke out of", fmt_price(row.get("Breakout_Pivot")), "Within the last 10 sessions."),
+            ("Within 3% of the 52-week high", ui.state_pill(row.get("Near_52W_High"), "good"), "Highest price in 52 calendar weeks."),
+        ]),
     ]
-    write(ui.evidence_grid(cards))
-
-    template_conditions = [
-        (label, bool(row.get(field, False)))
-        for field, label in TREND_TEMPLATE_CONDITIONS
-        if field in row.index
-    ]
-    if template_conditions:
-        met = sum(1 for _, passed in template_conditions if passed)
-        st.write("")
-        write(
-            ui.card(
-                '<div class="ws-card-title" style="display:flex;align-items:center;gap:6px">'
-                "Minervini trend-template checklist"
-                f'<span class="num" style="color:var(--faint);font-weight:600">{met}/8</span></div>'
-                + ui.checklist(template_conditions)
-            )
-        )
-
-    minervini_conclusion = signal_card.minervini_line(row)
-    if minervini_conclusion:
-        write(f'<div class="ws-note" style="margin-top:8px">{ui.esc(minervini_conclusion)}</div>')
-
-    write(
-        '<div class="ws-note" style="margin:10px 0 0">None of these is a decision rule. '
-        "Only the base pivot is used elsewhere, by the breakout test. "
-        "A Stage 1 stock scoring 5 of 5 still carries the Stage 1 action. "
-        "<b style=\"color:var(--ink)\">Three of the trend template's eight thresholds are "
-        "provisional</b> — the 52-week-low, 52-week-high and RS cut-offs are transcribed from "
-        "the published template and await verification against NSE history; the other five are "
-        "structural comparisons and carry no invented number, as recorded in §5.1.</div>"
-    )
+    if SNAP.has("Contraction_Ratio", "Trend_Template_Score"):
+        to_pivot = to_float(row.get("Pct_To_Pivot"))
+        cards.append(ui.evidence_card("Price pattern before a move", [
+            ("Range now", fmt_ratio(row.get("Contraction_Ratio")), "Recent swings against the start of the 50-session base. 0.60× or less is tight."),
+            ("Volume now", fmt_ratio(row.get("Volume_DryUp")), "Last 10 sessions against the 50 before. 0.80× or less is quiet."),
+            ("Tighter steps", fmt_number(row.get("VCP_Contractions"), 0), "Out of 4."),
+            ("Tightening range", ui.state_pill(row.get("VCP_Setup"), "good"), "All of the above together. Not a decision rule."),
+            ("Next breakout level", fmt_price(row.get("VCP_Pivot")), "Highest high of the 50 sessions before the last."),
+            ("Distance to it", "Through it" if to_pivot < 0 else fmt_pct(to_pivot), "How far the price has to rise."),
+            ("Daily range (ATR)", fmt_pct(row.get("ATR_Pct"), signed=False), "Usual daily move, 14 sessions."),
+            ("Stage 1 readiness", "Stage 1 only" if math.isnan(readiness) else f"{int(readiness)} of 5", "Even 5 of 5 keeps the Stage 1 label."),
+        ]))
+    if health:
+        met = sum(passed for _, passed in health)
+        cards.append(ui.card(f'<div class="ws-card-title"><div>Trend health (our own count)</div><span class="num">{met}/{len(health)}</span></div>' + ui.checklist(health)))
+    return ui.evidence_grid(cards)
 
 
-def _stock_chart(symbol: str, row: pd.Series) -> None:
+def _stock_chart(symbol: str) -> None:
     """Price with the locked 10- and 30-week lines, drawn from the price panel.
 
-    The moving averages are recomputed here from the published Close series
-    using the same locked functions the audit used, so a drawn line can never
-    drift from the definition it claims to show.
+    The averages are recomputed here from the published closes using the same
+    locked functions the audit used, so a drawn line can never drift from the
+    definition it claims to show.
     """
     panel = cached_panel()[0]
     history = None if panel is None else panel.series(symbol)
     if history is None or len(history) < 40:
-        missing("panel")
+        if not missing("panel"):
+            write(ui.missing_notice("Too little price history for a chart", "This stock has traded for fewer than 40 sessions."))
         return
-    frame = pd.DataFrame(
-        {"Close": history, "MA_10W": ma_10w_series(history), "MA_30W": ma_30w_series(history)}
-    ).tail(260)
-    points = ui.price_chart_payload(frame)
-    write(
-        ui.card(
-            '<div class="ws-legend" style="margin-bottom:2px">'
-            '<span class="item"><span style="width:14px;height:2.5px;background:var(--ink);'
-            'border-radius:2px"></span>Close</span>'
-            '<span class="item"><span style="width:14px;height:2px;background:#9DBDF0;'
-            'border-radius:2px"></span>10-week line</span>'
-            '<span class="item"><span style="width:14px;border-top:2px dashed #2D6CDF"></span>'
-            "30-week line</span>"
-            f'<span class="item num" style="margin-left:auto;color:var(--faint)">{len(frame)} '
-            "completed sessions</span></div>",
-            style="padding:14px 16px 6px",
-        )
-    )
-    st.iframe(
-        charts.line_chart(
-            [
-                {
-                    "data": [{"time": p["time"], "value": p["Close"]} for p in points if "Close" in p],
-                    "color": "#1a1d21",
-                    "last_value": True,
-                },
-                {
-                    "data": [{"time": p["time"], "value": p["MA_10W"]} for p in points if "MA_10W" in p],
-                    "color": "#9DBDF0",
-                },
-                {
-                    "data": [{"time": p["time"], "value": p["MA_30W"]} for p in points if "MA_30W" in p],
-                    "color": "#2D6CDF",
-                    "dashed": True,
-                },
-            ],
-            element_id="price",
-            height=340,
-            unavailable="The price chart could not be drawn in this environment.",
-        ),
-        height=356,
-    )
+    frame = pd.DataFrame({"Close": history, "MA_10W": ma_10w_series(history), "MA_30W": ma_30w_series(history)}).tail(260)
+    write('<div style="height:10px"></div>')
+    draw([
+        {"data": points(frame, "Close"), "name": "Close", "color": charts.INK, "unit": "₹"},
+        {"data": points(frame, "MA_10W"), "name": "10-week line", "color": charts.SERIES[1], "unit": "₹"},
+        {"data": points(frame, "MA_30W"), "name": "30-week line", "color": charts.SERIES[0], "unit": "₹"},
+    ], "price", 400)
 
 
-# --- Methodology ------------------------------------------------------------
+# --- Setups -----------------------------------------------------------------
+SETUP_SORTS = {
+    "RS (high to low)": ("RS_Score", False),
+    "Most conditions met": ("Setup_Evidence", False),
+    "Closest to breakout": ("Pct_To_Pivot", True),
+    "Tightest range": ("Contraction_Ratio", True),
+    "Quietest volume": ("Volume_DryUp", True),
+}
+#: Name -> (columns, explanation, filter). The first four are the published conditions.
+SETUPS = {
+    "Trend template": (
+        ui.SETUP_COLUMNS,
+        "Stocks already in a strong rise, close to their 52-week high. They meet all eight of Minervini's trend conditions. "
+        "Three of the eight limits are provisional: they come from another market and are untested on NSE history.",
+        lambda f: f[flag(f, "Trend_Template_Pass")],
+    ),
+    "RS leading price": (
+        ui.SETUP_COLUMNS,
+        "Strength against the Nifty 500 is at a 52-week high while the price is still at least 5% below its own. O'Neil's early sign.",
+        lambda f: f[flag(f, "RS_Line_NH_Before_Price")],
+    ),
+    "Contracting base": (
+        ui.SETUP_COLUMNS,
+        "Stage 2 stocks whose price swings have shrunk to 0.60× or less and whose volume has dried to 0.80× or less. Minervini's pattern, our "
+        "detector. In our tests these did about as well as other Stage 2 stocks, not better.",
+        lambda f: f[flag(f, "VCP_Setup")],
+    ),
+    "Stage 1 ready": (
+        ui.READY_COLUMNS,
+        "Stocks that stopped falling and meet 4 or 5 of five conditions: 30-week line no longer falling, RS 50 or more, tighter range, "
+        "quieter volume, price above the 10-week line. In our tests they still trailed the market over the next three months, so watch, don't rush.",
+        lambda f: f[pd.to_numeric(f["Stage1_Readiness"], errors="coerce") >= 4],
+    ),
+    "Next in line": (
+        ui.NEXT_COLUMNS,
+        "The 21st to 90th strongest stocks among those within 20% of their 52-week high and above their 30-week line. The top 20 are left out "
+        "because a momentum portfolio usually holds stocks like them. <b>The tested rule:</b> once a week, fill 20 equal places from the top of this list; "
+        "sell on a weekly close below the 30-week line. On the Nifty 500 it made 21.9% a year from 2010 to 2026 before tax, against 10.9% for all "
+        "members held equally. At its worst it fell 36%, and it lost 17% in 2025. The rule was found by searching, so expect less.",
+        lambda f: f,
+    ),
+    "Stacked (2+)": (
+        ui.STACKED_COLUMNS,
+        "Stocks that meet two or more of the first four conditions at once. More agreement, but not tested as a buying rule.",
+        lambda f: f[f["Setup_Evidence"] >= 2],
+    ),
+    "All": (ui.STACKED_COLUMNS, "Every stock, with the setup measurements.", lambda f: f),
+}
+
+
+def page_setups() -> None:
+    heading("Setups", "Lists of stocks whose price pattern may come before a move. Some have already risen a lot; each list says which kind it is.")
+    if missing("v22_fields"):
+        return
+    label = st.segmented_control("Setup", list(SETUPS), default="Trend template", key="setups_group") or "Trend template"
+    columns, description, predicate = SETUPS[label]
+    with st.container(key="filters"):
+        row = st.columns([3, 3, 3], vertical_alignment="bottom")
+    sort_label = row[0].selectbox("Sort by", list(SETUP_SORTS), key="setups_sort")
+    industry = row[1].selectbox("Industry", ["All"] + INDUSTRIES, key="setups_industry")
+    liquid_only = row[2].toggle("Only stocks trading above ₹5 Cr a day", value=True, key="setups_liquid", help="Average of the last 20 sessions.")
+
+    view = DATA.copy()
+    ready = pd.to_numeric(view.get("Stage1_Readiness", pd.Series(np.nan, index=view.index)), errors="coerce") >= 4
+    view["Setup_Evidence"] = sum((ready if field == "Stage1_Readiness" else flag(view, field)).astype(int) for _, field in ui.SETUP_CONDITIONS)
+    in_line = label == "Next in line"
+    if in_line:
+        view = next_in_line(view)      # places are counted before the filters below
+    if liquid_only and "Liquid_UI_Filter" in view.columns:
+        view = view[flag(view, "Liquid_UI_Filter")]
+    if industry != "All":
+        view = view[view["Industry"].astype(str) == industry]
+    view = predicate(view)
+
+    column, ascending = SETUP_SORTS[sort_label]
+    if in_line and sort_label == next(iter(SETUP_SORTS)):
+        sort_label, column, ascending = "RS place", "RS_Place", True
+    # Ties are common in a count, so the stronger stock comes first within one.
+    view = view.sort_values([column, "RS_Score"], ascending=[ascending, False], na_position="last")
+
+    if view.empty:
+        note(description)
+        write(ui.missing_notice(
+            f"No stock currently matches “{label}”",
+            f"All {len(SNAP.universe):,} stocks were checked and none meets it with these filters. That is a real reading, not a missing artifact: "
+            "some of these patterns are rare.",
+        ))
+        return
+    note(f'<b>{len(view):,} {"stock" if len(view) == 1 else "stocks"}</b>, sorted by {ui.esc(sort_label.lower().replace("rs (", "RS ("))}. {description}')
+    active = {"RS_Score": "rs", "Pct_To_Pivot": "pivot", "Contraction_Ratio": "contraction", "Volume_DryUp": "dryup", "RS_Place": "place"}.get(column)
+    stock_table(view.head(PAGE_SIZE), columns, active, label)
+    if len(view) > PAGE_SIZE:
+        with st.expander(f"The remaining {len(view) - PAGE_SIZE:,}"):
+            stock_table(view.iloc[PAGE_SIZE:], columns, active, label)
+    st.download_button("Download this list (CSV)", view.to_csv(index=False).encode("utf-8"),
+                       file_name=f"rs-stages-setups-{label.lower().replace(' ', '-')}.csv", mime="text/csv", key="setups_csv")
+    note("A setup is not a signal: none of these conditions changes a stock's Action label.")
+
+
+# --- Live test --------------------------------------------------------------
+def percent(value: float) -> str:
+    return ui.signed(f"{value:+.1f}%", value)
+
+
+def page_live_test() -> None:
+    heading("Live test", "Six stock lists fixed on 28 Dec 2026 and followed on paper for a year, to see whether good past results were skill or luck.")
+    picks, track, grown = live_test.load()
+    started = track is not None and not track.empty
+    colours = dict(zip(live_test.RULES, charts.SERIES))
+    if not started:
+        write(ui.missing_notice("Starts at the close on 28 Dec 2026", "The lists below are fixed. Results appear after that day's update, in the evening."))
+    else:
+        now = track.iloc[-1]
+        write(ui.table(
+            [("List", False), ("Result", True), ("Beats random lists", True)],
+            [[f'<span class="ws-stage">{ui.dot(colours[k])}<b>{k}</b> {ui.esc(name)}</span>', percent(now[k] - 100), f'{now[k + "_rank"]:.0f} of 100']
+             for k, (name, _) in live_test.RULES.items()]
+            + [["All 1,042 eligible stocks held equally", percent(now["universe"] - 100), ""],
+               ["Nifty 500, without dividends", percent(now["nifty500"] - 100), ""]],
+            "Live test results",
+        ))
+        note(f'<div style="margin-top:10px">As of {fmt_date(track.index[-1])}, day {len(track) - 1}. The middle 90 of 100 random 20-stock lists: '
+             f'{now["random_5"] - 100:+.1f}% to {now["random_95"] - 100:+.1f}%. Lists are after buying and selling costs, so they start slightly below zero.</div>')
+        if len(track) > 1:
+            section("Value of ₹100")
+            draw([{"data": points(track, k), "name": k, "color": c} for k, c in colours.items()]
+                 + [{"data": points(track, "universe"), "name": "All stocks", "color": charts.INK, "dashed": True}], "livetest", 340)
+    section("The lists")
+    for key, (name, rule) in live_test.RULES.items():
+        rows = picks[picks["strategy"] == key]["symbol"]
+        items = [(s, "" if grown is None else f"{(float(grown.get(s, 1.0)) - 1) * 100:+.1f}%") for s in rows]
+        with st.expander(f"{key} · {name} · {len(items)} stocks"):
+            note(f'<div style="margin-bottom:8px">{ui.esc(rule)}</div>')
+            write(ui.pill_row(items))
+    note("S1 to S5 are the best of 3,886 rules tried, so some of their past record is certainly luck. S6 comes from a published paper. Each list is bought "
+         "equally at the 28 Dec 2026 close and held unchanged to 31 Dec 2027. The lists share several stocks, so they will move together. Beating 95 of 100 random "
+         "lists at the end would be encouraging, not proof: with six rules, one can get there by luck about one time in four.")
+
+
+# --- Surge ------------------------------------------------------------------
+ZONE_NOTES = {"Strong surge": "above 0.25", "Steady surge": "0.15 to 0.25", "Weak surge": "0.05 to 0.15", "No surge": "below 0.05"}
+
+
+def page_surge_scores() -> None:
+    heading("Surge scores", "Which stocks rose a lot in the last year, and did it in a straight line? Updated after each week closes.")
+    table = climb.load()["scores"]
+    if table is None or table.empty:
+        write(ui.missing_notice("No scores yet", "They appear after the next weekly update."))
+        return
+    table["zone"], table["place"] = table["score"].map(climb.zone), range(1, len(table) + 1)
+    counts = table["zone"].value_counts()
+    write(ui.stat_row(ui.stat_card(z, f"{int(counts.get(z, 0))}", note=f"score {ZONE_NOTES[z]}") for z in climb.ZONES))
+    pick = st.segmented_control("Show", ["Top 50", *climb.ZONES], default="Top 50", key="surge_zone") or "Top 50"
+    shown = table.head(50) if pick == "Top 50" else table[table["zone"] == pick]
+    stage = DATA.set_index("Symbol")["Stage_Label"]
+    rows = []
+    for r in shown.head(200).itertuples():
+        change = r.score - r.score_before
+        rows.append([
+            ui.symbol_cell(r.symbol, COMPANY.get(r.symbol)), str(r.place), f"<b>{r.score:.2f}</b>",
+            theme.DASH if pd.isna(change) else ui.signed(f"{change:+.2f}", change), ui.signed(f"{r.gain * 100:+.0f}%", r.gain),
+            f"{r.straight * 100:.0f}%", "Intact" if r.trend_ok else '<span class="down">Broken</span>', ui.stage_cell(stage.get(r.symbol)),
+        ])
+    write(ui.table([("Stock", False), ("Place", True), ("Score", True), ("Week change", True), ("1-year return", True), ("Straightness", True),
+                    ("Trend", False), ("Stage", False)], rows, "Surge scores", hide=(3, 5, 6, 7),
+                   help=("", "", "1-year return × straightness", "Against last week's score", "", "100% is a straight line up",
+                         "Above the 200-day average (EMA) and within 20% of the year's highest close")))
+    if len(shown) > 200:
+        note(f"First 200 of {len(shown)} shown.")
+    note(f'<div style="margin-top:10px">Week ending {fmt_date(table["week"].iloc[0])}, {len(table)} stocks with a full year of prices. '
+         "<b>Score = 1-year return × straightness</b>, from 53 weekly closes; a falling stock scores 0. Straightness is the year's net move divided by all "
+         "the weekly moves added up. In past tests it added little to the plain 1-year return, so read a high score as “strong stock”, not as a safer one.</div>")
+
+
+def page_surge_portfolio() -> None:
+    heading("Surge portfolio", "A paper portfolio of 20 stocks picked by surge score, followed live from the 28 Dec 2026 close. No real money.")
+    data = climb.load()
+    track, held, trades, table = data["track"], data["holdings"], data["trades"], data["scores"]
+    colours = {"monthly": charts.SERIES[0], "weekly": charts.SERIES[1], "all": charts.INK, "nifty500": charts.SERIES[2]}
+    names = {"monthly": "Portfolio", "weekly": "Weekly version", "all": "All stocks equally", "nifty500": "Nifty 500"}
+    if track is None or table is None:
+        write(ui.missing_notice("Not started yet", "It appears after the next daily update."))
+        return
+    if len(track) == 1:
+        write(ui.missing_notice("Starts at the close on 28 Dec 2026", "These are the first 20 stocks, 5% each. Results appear that evening."))
+        ranked = table.set_index("symbol")
+        first = climb.choose(ranked, "monthly", set())[1][: climb.SIZE]
+        section("First 20 stocks")
+        rows = [[ui.symbol_cell(s, COMPANY.get(s)), "5%", f"<b>{ranked.at[s, 'score']:.2f}</b>",
+                 ui.signed(f"{ranked.at[s, 'gain'] * 100:+.0f}%", ranked.at[s, "gain"]), f"{ranked.at[s, 'straight'] * 100:.0f}%"] for s in first]
+        write(ui.table([("Stock", False), ("Share", True), ("Score", True), ("1-year return", True), ("Straightness", True)], rows, "First 20 stocks", hide=(4,)))
+    else:
+        now = track.iloc[-1]
+        notes = {"monthly": "after costs", "weekly": "top 20 only, changed every week", "all": "the fair comparison", "nifty500": "without dividends"}
+        write(ui.stat_row(
+            ui.stat_card(names[k], f"{now[k] - 100:+.1f}%", note=notes[k], swatch=colours[k], tone="up" if now[k] > 100 else "down" if now[k] < 100 else "")
+            for k in names))
+        section("Value of ₹100")
+        draw([{"data": points(track, k), "name": names[k], "color": c, "dashed": k == "all"} for k, c in colours.items()], "climb", 340)
+        fall = (track["monthly"] / track["monthly"].cummax() - 1).min() * 100
+        note(f"As of {fmt_date(track.index[-1])}. Largest fall so far: {fall:.1f}%. Next review: week ending {fmt_date(climb.next_review(track.index[-1]))}.")
+        mine = held[(held["book"] == "monthly") & (held["symbol"] != climb.CASH)]
+        place = {s: i for i, s in enumerate(table["symbol"], start=1)}
+        section(f"Holding now: {len(mine)} stocks")
+        write(ui.table(
+            [("Stock", False), ("Bought", False), ("Share", True), ("Price change", True), ("Score place", True)],
+            [[ui.symbol_cell(r.symbol, COMPANY.get(r.symbol)), fmt_date(r.bought), f"{r.value / now['monthly'] * 100:.1f}%",
+              percent((r.value / r.amount - 1) * 100), str(place.get(r.symbol, theme.DASH))] for r in mine.sort_values("value", ascending=False).itertuples()],
+            "Stocks held now", hide=(1,)))
+        done = trades[trades["book"] == "monthly"].sort_values("sold", ascending=False)
+        if len(done):
+            section(f"Sold: {len(done)}, {(done['gain'] > 0).mean() * 100:.0f}% at a profit")
+            write(ui.table(
+                [("Stock", False), ("Bought", False), ("Sold", False), ("Result after costs", True)],
+                [[ui.symbol_cell(r.symbol, COMPANY.get(r.symbol)), fmt_date(r.bought), fmt_date(r.sold), percent(r.gain * 100)] for r in done.head(100).itertuples()],
+                "Stocks sold", hide=(1,)))
+    section("The rules")
+    note("Once a month, on the last Friday's scores: hold up to 20 stocks at 5% each when bought. Buy the highest scores whose trend is intact. Sell when a stock drops "
+         "below 90th place or its trend breaks. Orders fill at the next session's close, at 0.15% a side; no stock may stay above 15%. Prices are adjusted for splits, "
+         "not dividends.<br><br><b>Past tests.</b> About 29% a year on the Nifty Total Market since Nov 2021 with falls of up to 38%, and about 22% a year on the Nifty 500 "
+         "since 2010 with falls of up to 45%, before tax. This rule was picked after seeing that history, so expect less. Judge it on the live record here, against all "
+         "stocks held equally.")
+
+
+# --- Guide ------------------------------------------------------------------
+ACTION_RULES = (
+    ("BUY★", "Stage 2, RS 80 or more, above the 50-session average, and within 5% of a breakout from the last 10 sessions"),
+    ("BUY", "Stage 2, RS 80 or more, above the 50-session average"),
+    ("HOLD", "Stage 2 with RS 50 to 79; or RS 80 or more in Stage 3 or below the 50-session average"),
+    ("WAIT", "Stage 2 with RS below 50, or too little history"),
+    ("WATCH★", "Stage 1 with RS 80 or more"),
+    ("WATCH", "Stage 1 with RS 50 to 79"),
+    ("REDUCE", "Stage 3 with RS 50 to 79"),
+    ("SELL", "Stage 4, or Stage 3 with RS below 50"),
+    ("AVOID", "Stage 1 with RS below 50"),
+)
+
+
 def page_methodology() -> None:
-    heading(
-        "Methodology",
-        "Plain-language definitions of every calculation behind the tables, the information "
-        "boundary they respect, and the interpretation layer that sits on top without replacing them.",
-    )
+    heading("Guide", "What the numbers mean, how the labels are made, and how far to trust them.")
+    section("Stage")
+    note("A stock's stage says where its price sits against its 30-week line, the average close of the last 30 weeks.")
+    write(ui.stage_bar(BREADTH["stages"]))
+    section("Relative strength (RS)")
+    note("A rank from 1 to 99 of the last year's return, with the latest three months counting double. RS 90 means the stock did better than about "
+         "90% of the others. It says how strong a stock has been, not how strong it will be.")
+    section("Action labels")
+    write(ui.table([("Label", False), ("When a stock gets it", False), ("Today", True)],
+                   [[ui.action_chip(label), rule, f"{int((DATA['Action'] == label).sum()):,}"] for label, rule in ACTION_RULES], "Action labels"))
+    section("How far to trust it")
+    note("In a test on the Nifty 500 from 2018 to 2026, holding the 20 BUY stocks with the highest RS, reviewed weekly, made 21.7% a year before tax against "
+         "9.9% for all members held equally. At its worst it lost 43%. That is close to a plain momentum strategy, so it adds little to one you already run. "
+         "Past tests always look better than what follows; the paper portfolios on this site are there to check.")
+    section("Every formula")
     sections = [
         (
             "The universe",
             "The official Nifty Total Market constituent CSV is authoritative; the live count is read "
             "from the file rather than hard-coded. Symbols NSE reserves for corporate actions (the "
             "DUMMY prefix) are excluded before anything is computed, so the analytical universe is "
-            f"{len(SNAP.universe):,} constituents in this snapshot, of which {len(DATA):,} carry "
-            "sufficient history to classify. Industry is exactly the CSV's Industry field, never "
+            f"{len(SNAP.universe):,} constituents in this snapshot, of which {len(DATA):,} have "
+            f"usable prices and {BREADTH['classified']:,} have enough history for a stage. Industry is exactly the CSV's Industry field, never "
             "remapped. There is no F&O filter.",
         ),
         (
-            "Before the move — v2.2",
-            "Everything else on this site measures what has already happened: a breakout is "
+            "Before the move (setups)",
+            "Most of this site measures what has already happened: a breakout is "
             "confirmed after it breaks out. Locked-spec v2.2 adds the structure that precedes "
             "it, sourced from Minervini alongside Weinstein and O'Neil rather than invented. "
             "The RS line is Close ÷ Nifty 500 on the sessions both actually traded; when it "
@@ -1580,25 +1189,21 @@ def page_methodology() -> None:
             "template thresholds remain provisional pending verification against the source text. "
             "The nine-label mechanical "
             "mapping is this project's specification adopted from the supplied NSE Signal "
-            "Interpretation Guide, not a verbatim rule from either book. The visual system and layout "
-            "follow the WealthStar reference terminal as a design source. Prices are end-of-day from "
+            "Interpretation Guide, not a verbatim rule from either book. Prices are end-of-day from "
             "yfinance, adjusted for splits and dividends; volume is adjusted for splits. Figures are for study, not "
             "real-time execution.",
         ),
     ]
     for title, body in sections:
-        write(ui.card(f'<div class="ws-card-title">{ui.esc(title)}</div><div class="ws-note">{ui.esc(body)}</div>'))
-
-    st.write("")
-    write('<div class="ws-eyebrow" style="margin-bottom:8px">This snapshot</div>')
-    st.json(
-        {
-            "decision_date": None if decision is None else decision.strftime("%Y-%m-%d"),
-            "previous_session": None
-            if SNAP.previous_date is None
-            else SNAP.previous_date.strftime("%Y-%m-%d"),
+        with st.expander(title):
+            note(ui.esc(body))
+    with st.expander("This snapshot"):
+        st.json({
+            "decision_date": None if SNAP.decision_date is None else f"{SNAP.decision_date:%Y-%m-%d}",
+            "previous_session": None if SNAP.previous_date is None else f"{SNAP.previous_date:%Y-%m-%d}",
             "universe_rows": int(len(SNAP.universe)),
             "research_rows": int(len(DATA)),
+            "with_a_stage": BREADTH["classified"],
             "valid_rs": int(BREADTH.get("valid_rs", 0)),
             "stages": BREADTH["stages"],
             "above_30_week_pct": round(float(BREADTH["pct_above_ma_30w"]), 2),
@@ -1606,369 +1211,7 @@ def page_methodology() -> None:
             "price_panel_available": cached_panel()[0] is not None,
             "breadth_history_sessions": 0 if SNAP.breadth is None else int(len(SNAP.breadth)),
             "unavailable": SNAP.missing,
-        }
-    )
-
-
-# --- Setups -----------------------------------------------------------------
-#: v2.2 §4.1, §10.5, §10.6, §11.1. Every other view answers "what has already
-#: happened"; this one answers "what is coiling". They are different questions
-#: and the evidence columns differ accordingly.
-SETUP_SORTS = {
-    "Evidence (most first)": ("Setup_Evidence", False),
-    "Readiness (best first)": ("Stage1_Readiness", False),
-    "Closest to pivot": ("Pct_To_Pivot", True),
-    "Tightest contraction": ("Contraction_Ratio", True),
-    "Driest volume": ("Volume_DryUp", True),
-    "RS (high to low)": ("RS_Score", False),
-    "Template score": ("Trend_Template_Score", False),
-}
-
-
-def page_setups() -> None:
-    heading(
-        "Setups",
-        "Stocks that have not moved yet. Every other view ranks what the market has already "
-        "done; this one ranks the evidence that precedes it — relative strength leading price, "
-        "a contracting range, drying volume, and distance still to travel to the pivot.",
-    )
-
-    if missing("v22_fields"):
-        return
-
-    view = DATA.copy()
-    total_universe = len(view)
-
-    # How many of the four published conditions a stock satisfies at once.
-    # Composed from fields already in the snapshot — this introduces no new
-    # rule, in the same way the Screener presets do not. The sections are not
-    # alternatives to choose between: they sit at different distances from the
-    # same move, so a name meeting several is carrying more evidence than a
-    # name meeting one, and that was invisible while each section was its own
-    # separate list.
-    def _met(frame: pd.DataFrame, field: str) -> pd.Series:
-        if field not in frame.columns:
-            return pd.Series(False, index=frame.index)
-        if field == "Stage1_Readiness":
-            return pd.to_numeric(frame[field], errors="coerce") >= 4
-        return frame[field].fillna(False).astype(bool)
-
-    view["Setup_Evidence"] = sum(
-        _met(view, field).astype(int) for _, field in ui.SETUP_CONDITIONS
-    )
-
-    groups = st.segmented_control(
-        "Setup",
-        ["Trend template", "RS leading price", "Contracting base", "Stage 1 ready",
-         "Next in line", "Stacked (2+)", "All"],
-        default="Trend template",
-        key="setups_group",
-    )
-    row = st.columns([2, 2, 2])
-    sort_label = row[0].selectbox("Sort by", list(SETUP_SORTS), key="setups_sort")
-    industries = ["All"] + sorted(DATA["Industry"].dropna().astype(str).unique().tolist())
-    industry = row[1].selectbox("Industry", industries, key="setups_industry")
-    liquid_only = row[2].toggle(
-        "Liquid only", value=True, key="setups_liquid",
-        help="20-session traded value above ₹5 Cr. On by default here: a base that cannot be "
-             "bought in size is not an opportunity.",
-    )
-
-    explain = {
-        "Trend template": (
-            "All eight of Minervini's trend-template criteria satisfied: price above the "
-            "150- and 200-session averages, those averages correctly stacked and the 200 "
-            "rising, price above the 50-session average, well off the 52-week low, near the "
-            "52-week high, and RS 70 or better. Three of the eight thresholds are the "
-            "source's stated values for a different market and era — they are provisional "
-            "here and have not been validated against NSE history.",
-            lambda f: f[f["Trend_Template_Pass"].fillna(False).astype(bool)],
-        ),
-        "RS leading price": (
-            "Relative strength at a 52-week high while price is at least 5% below its own. "
-            "O'Neil's leading tell: the stock is outperforming from inside its base.",
-            lambda f: f[f["RS_Line_NH_Before_Price"].fillna(False).astype(bool)],
-        ),
-        "Contracting base": (
-            "Range tightening to 0.60× or less across the 50-session base, volume drying to "
-            "0.80× or less, and at least two of the four block-to-block steps tighter. Minervini's pattern; "
-            "the detector is ours, stated in §10.5. In our tests these did about as well as other "
-            "Stage 2 stocks, not better.",
-            lambda f: f[f["VCP_Setup"].fillna(False).astype(bool)],
-        ),
-        "Stage 1 ready": (
-            "Stage 1 stocks, coming out of a decline, that meet 4 or 5 of: the 30-week line has "
-            "stopped falling, RS is 50 or better, the range is tightening, volume is drying, and "
-            "price is above the 10-week line. In our tests these stocks still trailed the market "
-            "over the next three months, so this is a list to watch.",
-            lambda f: f[pd.to_numeric(f["Stage1_Readiness"], errors="coerce") >= 4],
-        ),
-        "Next in line": (
-            "The 21st to 90th strongest stocks by RS, counted among those within 20% of their "
-            "52-week high, and above their 30-week line. Unlike the other sections, these stocks "
-            "have already moved. The top 20 are left out because a momentum book usually holds "
-            "stocks like them; check for overlap with yours. The tested rule: check once a week, "
-            "fill 20 equal places from the top of this list, sell on a weekly close below the "
-            "30-week line. On the Nifty 500 it made 21.9% a year from 2010 to 2026 before tax, "
-            "against 10.9% for all members held equally. It fell 36% at its worst, lost 17% in "
-            "2025, and moves closely with a momentum book. The rule was found by searching, so "
-            "expect less than the test shows.",
-            lambda f: f,
-        ),
-        "Stacked (2+)": (
-            "Names satisfying two or more of the four conditions at once. The sections above "
-            "are the same move seen at different distances — earliest and least certain "
-            "through to latest and most confirmed — so a stock appearing in several is "
-            "carrying more evidence than one appearing in a single list.",
-            lambda f: f[f["Setup_Evidence"] >= 2],
-        ),
-        "All": (
-            "The whole validated universe with the pre-breakout evidence columns, unfiltered.",
-            lambda f: f,
-        ),
-    }
-    label = groups if groups in explain else "Trend template"
-    description, predicate = explain[label]
-    in_line = label == "Next in line"
-    columns = ui.NEXT_COLUMNS if in_line else ui.SETUP_COLUMNS
-    if in_line:
-        view = next_in_line(view)      # places are counted before the filters below
-
-    if liquid_only and "Liquid_UI_Filter" in view.columns:
-        view = view[view["Liquid_UI_Filter"].fillna(False).astype(bool)]
-    if industry != "All":
-        view = view[view["Industry"].astype(str) == industry]
-    view = predicate(view)
-
-    column, ascending = SETUP_SORTS[sort_label]
-    if in_line and sort_label == next(iter(SETUP_SORTS)):
-        sort_label, column, ascending = "RS place", "RS_Place", True
-    if column in view.columns:
-        sortable = view[pd.to_numeric(view[column], errors="coerce").notna()]
-        unsortable = view[pd.to_numeric(view[column], errors="coerce").isna()]
-        view = pd.concat(
-            [sortable.sort_values(column, ascending=ascending), unsortable]
-        )
-
-    write(f'<div class="ws-note" style="margin:2px 0 10px">{ui.esc(description)}</div>')
-
-    if view.empty:
-        write(
-            ui.missing_notice(
-                f"No stock currently matches “{ui.esc(label)}”.",
-                "This is a real reading of today's snapshot, not a missing artifact: the "
-                f"condition was evaluated across all {total_universe:,} constituents and none "
-                "met it. Setups of this kind are intermittent by nature — a market with no "
-                "coiling leaders is information, not an error.",
-            )
-        )
-        return
-
-    write(
-        f'<div class="ws-note" style="margin:2px 0 10px"><b style="color:var(--ink)">{len(view):,}</b> '
-        f"of {total_universe:,} constituents · sorted by {ui.esc(sort_label.lower())}</div>"
-    )
-    write(
-        ui.screener_table(
-            view.head(PAGE_SIZE), cached_sparklines(), columns=columns
-        )
-    )
-    if len(view) > PAGE_SIZE:
-        with st.expander(f"The remaining {len(view) - PAGE_SIZE:,}"):
-            write(
-                ui.screener_table(
-                    view.iloc[PAGE_SIZE:], cached_sparklines(), columns=columns
-                )
-            )
-
-    st.download_button(
-        "Download this list (CSV)",
-        view.to_csv(index=False).encode("utf-8"),
-        file_name=f"rs-stages-setups-{label.lower().replace(' ', '-')}.csv",
-        mime="text/csv",
-        key="setups_csv",
-    )
-
-    write(
-        '<div class="ws-note" style="margin:14px 0 0">A setup is not a signal. None of these '
-        "conditions is a locked Action input: every stock above still carries whatever Action "
-        "its Stage, RS and volume produced, and Stage 1 remains Stage 1 however ready its base "
-        "looks. This view ranks what to watch, not what to buy.</div>"
-    )
-
-
-# --- Live test --------------------------------------------------------------
-def page_live_test() -> None:
-    heading(
-        "Live test",
-        "Five stock-picking rules that looked luckiest on past data, plus one from a published paper, now followed "
-        "on paper to see whether they were more than luck. Not a recommendation, and separate from every other page.",
-    )
-    picks, track, grown = live_test.load()
-    colours = {"S1": "#2D6CDF", "S2": "#1E8E5A", "S3": "#B5781A", "S4": "#8A4FBE", "S5": "#C2453D", "S6": "#17A2B8"}
-    if track is None or track.empty:
-        write(ui.missing_notice(
-            "Starts at the close on 28 Dec 2026",
-            "The lists below are fixed. Results appear after that day\u2019s update, in the evening.",
-        ))
-    else:
-        now = track.iloc[-1]
-        cards = [ui.stat_card(f"{key} \u00b7 {name}", f"{now[key] - 100:+.1f}%",
-                              note=f"beats {now[key + '_rank']:.0f} of 100 random lists", color=colours[key])
-                 for key, (name, _) in live_test.RULES.items()]
-        for row in (cards[:3], cards[3:]):
-            write(ui.stat_row(row))
-            st.write("")
-        write(
-            f'<div class="ws-note">As of {fmt_date(track.index[-1])}, day {len(track) - 1}. All 1,042 '
-            f'eligible stocks held equally: <b>{now["universe"] - 100:+.1f}%</b>. Nifty 500, without dividends: '
-            f'<b>{now["nifty500"] - 100:+.1f}%</b>. Middle 90 of 100 random 20-stock lists: '
-            f'{now["random_5"] - 100:+.1f}% to {now["random_95"] - 100:+.1f}%. Lists and random lists are after '
-            'costs of buying and selling, so they start slightly below zero.</div>'
-        )
-        if len(track) > 1:
-            points = lambda c: [{"time": f"{d:%Y-%m-%d}", "value": round(float(v), 2)} for d, v in track[c].items()]
-            st.iframe(charts.line_chart(
-                [{"data": points(k), "color": c, "last_value": True, "scale": "right"} for k, c in colours.items()]
-                + [{"data": points("universe"), "color": "#1a1d21", "dashed": True, "last_value": True, "scale": "right"}],
-                element_id="livetest", height=300,
-                unavailable="The chart could not be drawn in this environment."), height=316)
-            write('<div class="ws-note">Value of 100 put in. Dashed black: all eligible stocks held equally.</div>')
-    st.write("")
-    for key, (name, rule) in live_test.RULES.items():
-        rows = picks[picks["strategy"] == key]["symbol"]
-        items = [(s, "" if grown is None else f"{(float(grown.get(s, 1.0)) - 1) * 100:+.1f}%") for s in rows]
-        pills = ui.pill_row(items)
-        if len(items) > 40:
-            pills = f'<details><summary class="ws-note">Show all {len(items)} stocks</summary>{pills}</details>'
-        write(ui.card(
-            f'<div style="font-weight:700">{ui.dot(colours[key])} {key} \u00b7 {ui.esc(name)}</div>'
-            f'<div class="ws-note" style="margin:4px 0 10px">{ui.esc(rule)}</div>{pills}'))
-        st.write("")
-    write(
-        '<div class="ws-note">S1 to S5 are the best of 3,886 rules tried, so some of their past record is '
-        "certainly luck. Each of those lists is 20 stocks, S6 is 155, all bought equally at the 28 Dec 2026 close and held unchanged to 31 Dec 2027. "
-        "The lists share several stocks, so they will move together. Beating 95 of 100 random lists at the end would be "
-        "encouraging, not proof: with six rules, one can get there by luck about one time in four.</div>"
-    )
-
-
-def plain_table(columns: list[tuple[str, bool]], rows: list[list[str]]) -> str:
-    """columns: (title, right-aligned). Cells are ready HTML."""
-    side = [' class="right"' if right else "" for _, right in columns]
-    head = "".join(f"<th{c}>{ui.esc(t)}</th>" for c, (t, _) in zip(side, columns))
-    body = "".join("<tr>" + "".join(f"<td{c}>{v}</td>" for c, v in zip(side, row)) + "</tr>" for row in rows)
-    return ('<div class="ws-table-wrap"><div class="ws-scroll"><table class="ws-table">'
-            f"<thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div></div>")
-
-
-def number(text: str, value: float | None = None) -> str:
-    color = f' style="color:{theme.signed_color(value)};font-weight:600"' if value is not None else ""
-    return f'<span class="num"{color}>{text}</span>'
-
-
-def stock_link(symbol: str) -> str:
-    return f'<a target="_self" href="{ui.stock_href(symbol)}" style="color:var(--ink);font-weight:700;text-decoration:none">{ui.esc(symbol)}</a>'
-
-
-def page_clean_climb() -> None:
-    heading(
-        "Clean Climb",
-        "Which stocks rose a lot in the last year, and did it in a straight line? Updated after each week closes. "
-        "Separate from RS, Stage and Action, and not a recommendation.",
-    )
-    table = climb.load()["scores"]
-    if table is None or table.empty:
-        write(ui.missing_notice("No scores yet", "They appear after the next weekly update."))
-        return
-    table["zone"] = table["score"].map(climb.zone)
-    counts = table["zone"].value_counts()
-    write(ui.stat_row([ui.stat_card(z, f"{int(counts.get(z, 0))}", note=note, color=c) for (z, c), note in zip(
-        climb.ZONES.items(), ("score above 0.25", "0.15 to 0.25", "0.05 to 0.15", "below 0.05"))]))
-    st.write("")
-    pick = st.selectbox("Show", ["Top 50", *climb.ZONES], key="climb_zone")
-    table["place"] = range(1, len(table) + 1)
-    shown = table.head(50) if pick == "Top 50" else table[table["zone"] == pick]
-    stage = DATA.set_index("Symbol")["Stage_Label"]
-    rows = []
-    for r in shown.head(200).itertuples():
-        change = r.score - r.score_before
-        rows.append([
-            number(str(r.place)), stock_link(r.symbol), number(f"{r.score:.2f}"),
-            "\u2014" if pd.isna(change) else number(f"{change:+.2f}", change),
-            f"{ui.dot(climb.ZONES[r.zone])} {r.zone}", number(f"{r.gain * 100:+.0f}%", r.gain), number(f"{r.straight * 100:.0f}%"),
-            "Yes" if r.trend_ok else "No", ui.stage_cell(stage.get(r.symbol)),
-        ])
-    write(plain_table([("#", False), ("Stock", False), ("Score", True), ("Week change", True), ("Group", False), ("1-year return", True),
-                       ("Straightness", True), ("Trend intact", False), ("Stage", False)], rows))
-    if len(shown) > 200:
-        write(f'<div class="ws-note" style="margin-top:8px">First 200 of {len(shown)} shown.</div>')
-    st.write("")
-    write(
-        f'<div class="ws-note">Week ending {fmt_date(table["week"].iloc[0])}, {len(table)} stocks with a full year of prices. '
-        "<b>Score = 1-year return \u00d7 straightness</b>, from 53 weekly closes; a falling stock scores 0. Straightness is the year\u2019s "
-        "net move divided by all the weekly moves added up: 100% is a straight line. Trend intact: above the 200-day average (EMA) and within 20% "
-        "of the year\u2019s highest close. In past tests straightness made little difference compared with the plain 1-year return, so read a high score as "
-        "\u201cstrong stock\u201d, not as a safer one.</div>"
-    )
-
-
-def page_climb_portfolio() -> None:
-    heading(
-        "Climb portfolio",
-        "A paper portfolio of 20 stocks picked by the Clean Climb score, followed live from the 28 Dec 2026 close. "
-        "No real money, and not a recommendation.",
-    )
-    data = climb.load()
-    track, held, trades, table = data["track"], data["holdings"], data["trades"], data["scores"]
-    colours = {"monthly": "#1E8E5A", "weekly": "#2D6CDF", "all": "#1a1d21", "nifty500": "#B5781A"}
-    names = climb.BOOKS | {"nifty500": "Nifty 500"}
-    mine = None if held is None else held[(held["book"] == "monthly") & (held["symbol"] != climb.CASH)]
-    if track is None or table is None:
-        write(ui.missing_notice("Not started yet", "It appears after the next daily update."))
-        return
-    if len(track) == 1:
-        write(ui.missing_notice("Starts at the close on 28 Dec 2026", "The first 20 stocks are listed below. Results appear that evening."))
-        first = climb.choose(table.set_index("symbol"), "monthly", set())[1][:climb.SIZE]
-        by = table.set_index("symbol")["score"]
-        st.write("")
-        write(ui.card('<div style="font-weight:700;margin-bottom:10px">First 20 stocks, 5% each</div>'
-                      + ui.pill_row([(s, f"{by[s]:.2f}") for s in first])))
-    else:
-        now = track.iloc[-1]
-        notes = {"monthly": "the portfolio", "weekly": "top 20 only, changed every week", "all": "the fair comparison", "nifty500": "without dividends"}
-        write(ui.stat_row([ui.stat_card(names[k], f"{now[k] - 100:+.1f}%", note=notes[k], color=colours[k]) for k in names]))
-        fall = (track["monthly"] / track["monthly"].cummax() - 1).min() * 100
-        write(f'<div class="ws-note" style="margin-top:10px">As of {fmt_date(track.index[-1])}. Largest fall so far: {fall:.1f}%. '
-              f"Next review: week ending {fmt_date(climb.next_review(track.index[-1]))}.</div>")
-        st.write("")
-        points = lambda c: [{"time": f"{d:%Y-%m-%d}", "value": round(float(v), 2)} for d, v in track[c].items()]
-        st.iframe(charts.line_chart(
-            [{"data": points(k), "color": c, "last_value": True, "scale": "right", "dashed": k in ("all", "nifty500")} for k, c in colours.items()],
-            element_id="climb", height=300, unavailable="The chart could not be drawn in this environment."), height=316)
-        write('<div class="ws-note">Value of 100 put in. ' + " &nbsp; ".join(f"{ui.dot(c)} {names[k]}" for k, c in colours.items()) + "</div>")
-        st.write("")
-        place = {s: i for i, s in enumerate(table["symbol"], start=1)}
-        rows = [[stock_link(r.symbol), fmt_date(r.bought), number(f"{r.value / now['monthly'] * 100:.1f}%"),
-                 number(f"{(r.value / r.amount - 1) * 100:+.1f}%", r.value / r.amount - 1), number(str(place.get(r.symbol, "\u2014")))]
-                for r in mine.sort_values("value", ascending=False).itertuples()]
-        write(f'<div class="ws-eyebrow" style="margin-bottom:8px">Holding now \u00b7 {len(mine)} stocks</div>')
-        write(plain_table([("Stock", False), ("Bought", False), ("Share", True), ("Price change", True), ("Score place", True)], rows))
-        done = trades[trades["book"] == "monthly"].sort_values("sold", ascending=False)
-        if len(done):
-            st.write("")
-            write(f'<div class="ws-eyebrow" style="margin-bottom:8px">Sold \u00b7 {len(done)}, {(done["gain"] > 0).mean() * 100:.0f}% at a profit</div>')
-            write(plain_table([("Stock", False), ("Bought", False), ("Sold", False), ("Result after costs", True)],
-                              [[stock_link(r.symbol), fmt_date(r.bought), fmt_date(r.sold), number(f"{r.gain * 100:+.1f}%", r.gain)]
-                               for r in done.head(100).itertuples()]))
-    st.write("")
-    write(
-        '<div class="ws-note"><b>Rules.</b> Once a month, on the last Friday\u2019s scores: hold up to 20 stocks at 5% each when bought. Buy the highest '
-        "scores whose trend is intact. Sell when a stock drops below 90th place or its trend breaks. Orders fill at the next session\u2019s close, at "
-        "0.15% a side; no stock may stay above 15%. Prices are adjusted for splits, not dividends.<br><b>Past tests.</b> About 29% a year on the Nifty Total "
-        "Market since Nov 2021 with falls of up to 38%, and about 22% a year on the Nifty 500 since 2010 with falls of up to 45%, before tax. This rule was picked after "
-        "seeing that history, so expect less. Judge it on the live record here, against all stocks held equally.</div>"
-    )
+        })
 
 
 PAGES = {
@@ -1979,10 +1222,10 @@ PAGES = {
     "Market": page_market,
     "Movers": page_movers,
     "Stock": page_stock,
-    "Clean Climb": page_clean_climb,
-    "Climb portfolio": page_climb_portfolio,
+    "Surge": page_surge_scores,
+    "Surge portfolio": page_surge_portfolio,
     "Live test": page_live_test,
     "Methodology": page_methodology,
 }
-PAGES.get(VIEW, page_dashboard)()
+PAGES[VIEW]()
 write(theme.FOOTER)

@@ -40,7 +40,7 @@ def test_selecting_an_industry_reveals_its_constituents():
     at = _app("Industries")
     pick = [s for s in at.selectbox if s.label == "Show stocks in"][0]
     assert pick.value == "None"
-    assert "Stage posture in" not in _markdown(at)
+    assert "Stages in" not in _markdown(at)
 
     industry = next(o for o in pick.options if o != "None")
     pick.set_value(industry)
@@ -48,7 +48,7 @@ def test_selecting_an_industry_reveals_its_constituents():
     assert not at.exception
     body = _markdown(at)
     # Industry names carry ampersands; they reach the page HTML-escaped.
-    assert f"Stage posture in {html.escape(industry)}" in body
+    assert f"Stages in {html.escape(industry)}" in body
     # The constituents render as the dense table, not a bare list.
     assert "ws-table" in body
 
@@ -58,12 +58,12 @@ def test_clearing_the_industry_selection_hides_the_drill_down():
     pick = [s for s in at.selectbox if s.label == "Show stocks in"][0]
     industry = next(o for o in pick.options if o != "None")
     pick.set_value(industry); at.run(timeout=60)
-    assert "Stage posture in" in _markdown(at)
+    assert "Stages in" in _markdown(at)
 
     pick = [s for s in at.selectbox if s.label == "Show stocks in"][0]
     pick.set_value("None"); at.run(timeout=60)
     assert not at.exception
-    assert "Stage posture in" not in _markdown(at)
+    assert "Stages in" not in _markdown(at)
 
 
 def test_movers_puts_every_group_member_somewhere_reachable():

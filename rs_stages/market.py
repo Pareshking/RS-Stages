@@ -89,6 +89,9 @@ def breadth_snapshot(frame: pd.DataFrame) -> dict:
     # insufficient history dilutes neither numerator nor denominator.
     measured = int(measured_30w(frame).sum())
     pct_30w = _share(above_30w, measured)
+    # The 10-week share has its own denominator: a newer stock can have a 10-week
+    # line and no 30-week one. The published history counts it the same way.
+    measured_10 = int(frame["MA_10W"].notna().sum()) if "MA_10W" in frame.columns else (measured or classified)
     label, description = regime_label(pct_30w)
 
     out = {
@@ -97,7 +100,7 @@ def breadth_snapshot(frame: pd.DataFrame) -> dict:
         "above_ma_30w": above_30w,
         "above_ma_10w": above_10w,
         "pct_above_ma_30w": pct_30w,
-        "pct_above_ma_10w": _share(above_10w, measured or classified) if has_10w else float("nan"),
+        "pct_above_ma_10w": _share(above_10w, measured_10) if has_10w else float("nan"),
         "near_52w_high": _count(frame, "Near_52W_High"),
         "breakout": _count(frame, "Breakout"),
         "breakout_confirmed": _count(frame, "Breakout_Confirmed"),

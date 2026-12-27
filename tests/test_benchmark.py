@@ -1,4 +1,5 @@
 """The benchmark index is reference data and must behave like it."""
+import re
 import pandas as pd
 import pytest
 
@@ -58,20 +59,7 @@ def _generated(html: str) -> str:
 
 
 def test_a_percentage_and_a_price_level_do_not_share_an_axis():
-    html = _generated(charts.line_chart(
-        [
-            {"data": _series(5), "scale": "left"},
-            {"data": _series(5), "scale": "right"},
-        ],
-        element_id="b",
-    ))
-    assert '"priceScaleId": "left"' in html
-    assert '"priceScaleId": "right"' in html
-    # The left axis is only shown when something actually uses it.
-    assert "leftPriceScale: {visible: true" in html
-
-
-def test_the_left_axis_stays_hidden_when_nothing_uses_it():
-    html = _generated(charts.line_chart([{"data": _series(5)}], element_id="c"))
-    assert "leftPriceScale: {visible: false" in html
-    assert "priceScaleId" not in html
+    """Two scales on one plot invent a relationship; two panels sharing the dates do not."""
+    html = _generated(charts.line_chart([{"data": _series(5), "unit": "%"}, {"data": _series(5), "pane": 1}], element_id="b"))
+    assert re.findall(r"LineSeries,\{[^}]*\},(\d)\)", html) == ["0", "1"]
+    assert "leftPriceScale" not in html and "priceScaleId" not in html
