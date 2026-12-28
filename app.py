@@ -113,9 +113,11 @@ def cached_snapshot():
     return load_snapshot()
 
 
-@st.cache_resource(show_spinner="Loading price history…")
-def cached_panel():
-    """The price panel, loaded once and held by reference.
+@st.cache_resource(ttl=1800, max_entries=1, show_spinner="Loading price history…")
+def _panel(day):
+    """The price panel for the snapshot of `day`, loaded once and held by reference.
+
+    A new snapshot loads a new panel. The time limit is for a visit in the seconds between the two being published.
 
     Deliberately cache_resource, not cache_data: cache_data serialises its value
     on every rerun, and the panel is by far the largest artifact. A problem
@@ -129,21 +131,33 @@ def cached_panel():
     return panel, error
 
 
-@st.cache_resource(show_spinner=False)
-def cached_sparklines(sessions: int = 63):
-    """Trailing closes per symbol for the sparkline column."""
+def cached_panel():
+    return _panel(cached_snapshot().decision_date)
+
+
+@st.cache_resource(ttl=1800, max_entries=2, show_spinner=False)
+def _sparklines(day, sessions: int):
     panel, _ = cached_panel()
     return {} if panel is None else panel.tails(sessions)
 
 
-@st.cache_resource(show_spinner=False)
-def cached_days() -> dict[str, float]:
-    """Each stock's return over its own latest session, from the published closes."""
+def cached_sparklines(sessions: int = 63):
+    """Trailing closes per symbol for the sparkline column."""
+    return _sparklines(cached_snapshot().decision_date, sessions)
+
+
+@st.cache_resource(ttl=1800, max_entries=1, show_spinner=False)
+def _days(day) -> dict[str, float]:
     panel, _ = cached_panel()
     if panel is None:
         return {}
     last = panel.tails(2)
     return {s: v[1] / v[0] - 1 for s, v in last.items() if len(v) == 2 and v[0]}
+
+
+def cached_days() -> dict[str, float]:
+    """Each stock's return over its own latest session, from the published closes."""
+    return _days(cached_snapshot().decision_date)
 
 
 SNAP = cached_snapshot()
