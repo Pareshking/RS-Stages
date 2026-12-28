@@ -19,6 +19,8 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
+import pandas as pd
+
 from .actions import _stage
 
 
@@ -317,6 +319,24 @@ def oneil_checklist(row: Any) -> list[tuple[str, bool | None]]:
             ("RS line at a new high before price", answer(row, "RS_Line_NH_Before_Price"))
         )
     return items
+
+
+#: Yes/no fields that must all hold, one author after another. The numbers are checked in all_three.
+ALL_THREE = ("Above_MA_30W", "MA_30W_Rising", "In_Buy_Range", "Trend_Template_Pass")
+
+
+def all_three(frame: pd.DataFrame) -> pd.Series:
+    """Stocks that meet all three authors' rules at a buy point: the rule of docs/research/ALL_THREE_TEST_PLAN_2026-12-28.md.
+
+    Weinstein: Stage 2 and Mansfield RS above zero. O'Neil: RS 80, U/D above 1.3, in the buy range of a fresh breakout. Minervini: 8 of 8.
+    Not every tick on the stock page: some cannot hold together for long. A missing number is a no.
+    """
+    out = pd.Series(True, index=frame.index)
+    for field in ALL_THREE:
+        out &= frame[field].astype(str).str.lower().eq("true") if field in frame else False
+    for field, passes in (("Mansfield_RS", lambda x: x > 0), ("RS_Score", lambda x: x >= RS_LEADERSHIP), ("U_D", lambda x: x > UD_CONFIRM)):
+        out &= passes(pd.to_numeric(frame[field], errors="coerce")) if field in frame else False
+    return out
 
 
 def source_line(row: Any) -> str:

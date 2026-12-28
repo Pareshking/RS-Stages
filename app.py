@@ -487,6 +487,12 @@ SORTS = {
 #: Ready-made lists. Each composes published fields only; none introduces a rule.
 SCREENER_PRESETS = {
     "All": ("", lambda f: f),
+    "All three authors": (
+        "Stocks that meet all three authors' rules on the same day. Weinstein: above a rising 30-week MA, Mansfield RS above zero. O'Neil: RS 80 or more, "
+        "up/down volume above 1.3, within 5% above a pivot broken in the last 10 sessions. Minervini: all eight trend conditions. "
+        "In our test these did no better than the BUY list.",
+        lambda f: f[signal_card.all_three(f)],
+    ),
     "BUY": (
         "Stage 2, RS 80 or more, above the 50-DMA. The backtest bought the 20 with the highest RS, not the whole list. "
         "BUY★ did not do clearly better than BUY.",
@@ -931,6 +937,13 @@ SETUPS = {
         "Stocks that meet two or more of the first four conditions at once.",
         lambda f: f[f["Setup_Evidence"] >= 2],
     ),
+    "All three authors": (
+        ui.SETUP_COLUMNS,
+        "Stocks that meet all three authors' rules on the same day. Weinstein: above a rising 30-week MA, Mansfield RS above zero. O'Neil: RS 80 or more, "
+        "up/down volume above 1.3, within 5% above a pivot broken in the last 10 sessions. Minervini: all eight trend conditions. "
+        "Leave out the breakout and the volume, and almost every BUY stock qualifies.",
+        lambda f: f[signal_card.all_three(f)],
+    ),
     "All": (ui.STACKED_COLUMNS, "Every stock, with the setup measurements.", lambda f: f),
 }
 
@@ -944,6 +957,12 @@ EXPECT = {
     "Next in line": ("Usually up", "56 of 100 rose over the next three months, by about 5% on average. It beat the average stock in every period we tested."),
     "Multiple setups (2+)": ("Usually up", "56 of 100 rose over the next three months, by about 5% on average, no more than the Trend template alone."),
 }
+#: docs/research/ALL_THREE_TEST_RESULTS_2026-12-28.md, Nifty 500 members 2010-2026, from the first day on the list.
+EXPECT["All three authors"] = (
+    "Usually up",
+    "56 of 100 rose over the next three months, by about 6% on average, and 60 of 100 over a year, by about 22%. They did no better than the BUY list, and the first week brought nothing special. "
+    "Only half beat the average stock of their size: a few big winners made the difference. Among Nifty 100 stocks they did not clearly beat the average.",
+)
 AVERAGE_STOCK = "For comparison, 53 of 100 stocks rose over any three months, by about 3% on average. Past figures, before costs."
 
 

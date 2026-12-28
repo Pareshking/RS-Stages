@@ -783,3 +783,9 @@ The owner decided it is not needed: on the Total Market the gain was about 1 poi
 
 The owner asked for the words other investment sites use, the same on every page. docs/UI_SPEC.md has the table; `tests/test_terminology.py` stops the old words coming back. No calculation changed.
 RS leading price (now "RS line new high before price") was searched again for its holding period and exits (docs/research/RS_LEADING_RESULTS_2026-12-27.md). The owner decided not to follow it live.
+
+### D-2.6.6 — "All three authors": a list, not a new signal
+
+The owner asked for a filter of stocks that meet Weinstein's, O'Neil's and Minervini's rules together, and for a backtest by company size and period. The rule was fixed before the test and lives in
+`signal_card.all_three`. It beat the average stock of the same size over three months to a year, except in large companies, and did no better than the site's BUY
+(docs/research/ALL_THREE_TEST_RESULTS_2026-12-28.md). So it is a list on Setups and All stocks that says so, and Actions do not change.
