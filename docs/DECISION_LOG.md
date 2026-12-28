@@ -789,3 +789,8 @@ RS leading price (now "RS line new high before price") was searched again for it
 The owner asked for a filter of stocks that meet Weinstein's, O'Neil's and Minervini's rules together, and for a backtest by company size and period. The rule was fixed before the test and lives in
 `signal_card.all_three`. It beat the average stock of the same size over three months to a year, except in large companies, and did no better than the site's BUY
 (docs/research/ALL_THREE_TEST_RESULTS_2026-12-28.md). So it is a list on Setups and All stocks that says so, and Actions do not change.
+
+### D-2.6.7 — Removing the authors' overlap did not find a better signal
+
+The owner asked for the three authors to be tested again without their shared rules, mainly after 2020. Each kept one job: Weinstein the trend, O'Neil strength and the breakout, Minervini the contracting base. It beat
+the average stock but not BUY, and 2023 made much of it (docs/research/NO_OVERLAP_TEST_RESULTS_2026-12-29.md). The site is unchanged.
