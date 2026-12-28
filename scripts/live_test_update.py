@@ -6,7 +6,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rs_stages import live_test as lt  # noqa: E402
-from rs_stages.prices import closes  # noqa: E402
+from rs_stages.prices import closes, fill_from_nse  # noqa: E402
 
 
 def main() -> None:
@@ -17,6 +17,7 @@ def main() -> None:
     universe = pd.read_csv(lt.ROOT / "universe.csv")
     picks, old, grown = lt.load()
     frame = closes(list(universe["symbol"]), lt.ENTRY - pd.Timedelta(days=10), min(last, lt.END))
+    frame = fill_from_nse(frame, list(universe["symbol"]), lt.ENTRY)
     g = lt.growth(frame.drop(columns="NIFTY_500"), universe["symbol"], grown)
     if g.empty:
         raise SystemExit("No complete entry session from the provider yet.")

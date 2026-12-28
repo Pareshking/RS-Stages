@@ -208,22 +208,44 @@ def weinstein_line(row: Any) -> str:
     return " · ".join(parts)
 
 
-def weinstein_checklist(row: Any) -> list[tuple[str, bool]]:
-    """Weinstein's own tests for a buy, and nobody else's.
+#: The numbers each published yes/no needs. Without them the answer is "cannot tell yet", not "no".
+#: SMA_200_Before is set by the stock page, from the length of the price history.
+NEEDS = {
+    "Above_MA_30W": ("MA_30W",), "MA_30W_Rising": ("MA_30W_Slope_10S_Pct",), "MA10W_Above_MA30W": ("MA_10W", "MA_30W"), "Above_MA_10W": ("MA_10W",),
+    "RS_Not_Lagging": ("RS_Score",), "TT1_Above_150_200": ("SMA_150", "SMA_200"), "TT2_150_Above_200": ("SMA_150", "SMA_200"),
+    "TT3_200_Rising": ("SMA_200", "SMA_200_Before"), "TT4_50_Above_150_200": ("SMA_50", "SMA_150", "SMA_200"), "TT5_Above_50": ("SMA_50",),
+    "TT6_Above_52W_Low": ("Low_52W",), "TT7_Near_52W_High": ("High_52W",), "TT8_RS": ("RS_Score",), "Near_52W_High": ("High_52W",),
+    "RS_Line_At_High": ("RS_Line_High_52W",), "RS_Line_NH_Before_Price": ("RS_Line_High_52W", "High_52W"), "Below_50DMA": ("SMA_50",),
+}
+
+
+def answer(row: Any, field: str) -> bool | None:
+    """A published yes/no, or None when the stock is too new for it. A number missing from the whole snapshot does not count."""
+    if any(need in row.index and math.isnan(_num(row.get(need))) for need in NEEDS.get(field, ())):
+        return None
+    return bool(row.get(field, False))
+
+
+def _passes(value: float, test: bool) -> bool | None:
+    return None if math.isnan(value) else bool(test)
+
+
+def weinstein_checklist(row: Any) -> list[tuple[str, bool | None]]:
+    """Weinstein's own tests for a buy, and nobody else's. None: too little history to tell.
 
     The 10-week MA and the RS rank are not here: they belong to the trend-health
     count, which is ours. Newer fields appear only when the snapshot carries them.
     """
     items = [
-        ("Close is above the 30-week MA", bool(row.get("Above_MA_30W"))),
-        ("30-week MA is rising", bool(row.get("MA_30W_Rising"))),
+        ("Close is above the 30-week MA", answer(row, "Above_MA_30W")),
+        ("30-week MA is rising", answer(row, "MA_30W_Rising")),
     ]
     if "Mansfield_RS" in row.index:
-        items.append(("Mansfield relative strength is above zero", _num(row.get("Mansfield_RS")) > 0))
+        items.append(("Mansfield relative strength is above zero", _passes(_num(row.get("Mansfield_RS")), _num(row.get("Mansfield_RS")) > 0)))
     if "Volume_Ratio_4W" in row.index:
         items.append(
             ("This week's volume is at least 2× the four weeks before (needed at a breakout)",
-             _num(row.get("Volume_Ratio_4W")) >= 2.0)
+             _passes(_num(row.get("Volume_Ratio_4W")), _num(row.get("Volume_Ratio_4W")) >= 2.0))
         )
     return items
 
@@ -266,7 +288,7 @@ def minervini_line(row: Any) -> str:
     return " · ".join(parts)
 
 
-def oneil_checklist(row: Any) -> list[tuple[str, bool]]:
+def oneil_checklist(row: Any) -> list[tuple[str, bool | None]]:
     """O'Neil's leadership and confirmation criteria, itemized.
 
     The first three are threshold comparisons against locked numeric fields
@@ -282,17 +304,17 @@ def oneil_checklist(row: Any) -> list[tuple[str, bool]]:
     vol = _num(row.get("Volume_Ratio"))
     ud = _num(row.get("U_D"))
     items = [
-        ("Relative strength 80 or better (leadership)", math.isfinite(rs) and rs >= RS_LEADERSHIP),
-        ("Relative volume above 1.5× confirms a breakout", math.isfinite(vol) and vol > VOLUME_BREAKOUT),
-        ("Up/down volume above 1.3 confirms accumulation (IBD's own mark is 1.0)", ud > UD_CONFIRM),
+        ("Relative strength 80 or better (leadership)", _passes(rs, rs >= RS_LEADERSHIP)),
+        ("Relative volume above 1.5× confirms a breakout", _passes(vol, math.isfinite(vol) and vol > VOLUME_BREAKOUT)),
+        ("Up/down volume above 1.3 confirms accumulation (IBD's own mark is 1.0)", _passes(ud, ud > UD_CONFIRM)),
     ]
     if "In_Buy_Range" in row.index:
         items.append(("Within 5% above a pivot broken in the last 10 sessions", bool(row.get("In_Buy_Range"))))
     if "RS_Line_At_High" in row.index:
-        items.append(("RS line at a 52-week high", bool(row.get("RS_Line_At_High"))))
+        items.append(("RS line at a 52-week high", answer(row, "RS_Line_At_High")))
     if "RS_Line_NH_Before_Price" in row.index:
         items.append(
-            ("RS line at a new high before price", bool(row.get("RS_Line_NH_Before_Price")))
+            ("RS line at a new high before price", answer(row, "RS_Line_NH_Before_Price"))
         )
     return items
 

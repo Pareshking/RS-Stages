@@ -65,8 +65,12 @@ def action_reason(row: Any, action: str) -> str:
             return lead + "a leader pulling back after an advance is held, not sold, and not bought."
         if action == "SELL":
             return lead + "the advance has stalled and RS is below 50, so SELL."
+        if not math.isfinite(rs):
+            return lead + "the advance has stalled and there is too little history to rank it, so REDUCE."
         return lead + "the advance has stalled and RS is below the 80 leadership band, so REDUCE."
     if stage == "Stage 1":
+        if not math.isfinite(rs):
+            return lead + "coming out of a decline with too little history to rank it is AVOID."
         return lead + {
             "WATCH★": "a leader coming out of a decline is WATCH★, not a buy: Stage 2 has to come first.",
             "WATCH": "adequate RS coming out of a decline is WATCH until Stage 2.",

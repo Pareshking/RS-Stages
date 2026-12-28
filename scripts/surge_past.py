@@ -14,20 +14,22 @@ import improve_4s as im  # noqa: E402
 import pandas as pd  # noqa: E402
 
 from rs_stages import climb  # noqa: E402
+from rs_stages.prices import index_close  # noqa: E402
 
 lab = im.lab
 monthly = lab.run(*im.book("4S", "monthly, sell below 90 or trend break", False), n=20, cap=.15)[0]
 weekly = lab.run(*im.book("4S", "weekly, top 20", False), n=20, cap=.15)[0]
 track = pd.DataFrame({"monthly": monthly, "weekly": weekly, "all": im.st.equal_weight(lab)}).dropna()
-index = pd.read_parquet(f"{sys.argv[1]}/data/nse_indices_history.parquet")
-soft = climb.weak(index[index.key == "nifty_500"].assign(date=lambda f: pd.to_datetime(f.date)).drop_duplicates("date").set_index("date").close.sort_index()).reindex(track.index, method="ffill")
+index = index_close()             # Paresh's index history file is not kept up to date: it once ended 13 sessions early and drew a flat line
+assert track.index.isin(index.index).all(), "the index lacks some sessions"
+soft = climb.weak(index).reindex(track.index)
 fund, cash, half = 100.0, 0.0, [100.0]                  # the same daily step as the live record
 for before, day in zip(track.index[:-1], track.index[1:]):
     review = bool(soft[before]) if climb.friday(before) < climb.friday(day) else None
     fund, cash = climb.half_step(fund, cash, track["monthly"][day] / track["monthly"][before], review)
     half.append(fund + cash)
 track.insert(2, "half", half)
-track["nifty500"] = im.n5.reindex(track.index)
+track["nifty500"] = index.reindex(track.index)
 track = 100 * track / track.iloc[0]
 track.round(4).rename_axis("date").to_csv(Path(__file__).resolve().parents[1] / "clean_climb" / "past.csv")
 years = (track.index[-1] - track.index[0]).days / 365.25

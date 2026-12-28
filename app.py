@@ -42,7 +42,7 @@ if _changed := tuple(sorted((str(path), path.stat().st_mtime_ns) for path in (pa
 from rs_stages import climb, live_test, prices, record, signal_card
 from rs_stages.market import breadth_snapshot, industry_leadership
 from rs_stages.movers import rs_movers, transitions
-from rs_stages.quant import ma_10w_series, ma_30w_series
+from rs_stages.quant import TREND_TEMPLATE_RISING_SESSIONS, ma_10w_series, ma_30w_series
 from rs_stages.screener import TREND_HEALTH_CONDITIONS, TREND_TEMPLATE_CONDITIONS, next_in_line
 from rs_stages.ui import charts, dispatch, theme
 from rs_stages.ui import components as ui
@@ -724,7 +724,11 @@ def page_stock() -> None:
         heading("Stock")
         write(ui.missing_notice("No stock to show", "Use the search box at the top to find one."))
         return
-    row = match.iloc[0]
+    row = match.iloc[0].copy()
+    panel = cached_panel()[0]
+    history = None if panel is None else panel.series(symbol)
+    if history is not None and len(history) < 200 + TREND_TEMPLATE_RISING_SESSIONS:
+        row["SMA_200_Before"] = math.nan        # the 200-DMA exists, but not yet a month ago
     company = row.get("Company Name")
     change = cached_days().get(symbol)
     change_html = f'<small>{ui.signed(fmt_return(change), change)} <span class="dim">1 day</span></small>' if change is not None else ""
@@ -741,7 +745,9 @@ def page_stock() -> None:
         f'<span>{ui.esc(row.get("Action_Reason", ""))}</span></div>'
     )
 
-    ext, template = to_float(row.get("Ext_Pct")), to_float(row.get("Trend_Template_Score"))
+    ext = to_float(row.get("Ext_Pct"))
+    conditions = [(label, signal_card.answer(row, field)) for field, label in TREND_TEMPLATE_CONDITIONS if field in row.index]
+    met, early = ui.met_count(conditions)
     write(ui.fact_grid([
         ("Stage", ui.stage_cell(row.get("Stage"))),
         ("Relative strength (1–99)", fmt_rs(row.get("RS_Score"))),
@@ -752,7 +758,7 @@ def page_stock() -> None:
         ("52-week high", fmt_price(row.get("High_52W"))),
         ("52-week low", fmt_price(row.get("Low_52W"))),
         ("From 52-week high", ui.signed(fmt_pct(row.get("Pct_From_52W_High")), row.get("Pct_From_52W_High"))),
-        ("Trend template", theme.DASH if math.isnan(template) else f"{int(template)} of 8"),
+        ("Trend template", f"{met} of {len(conditions)}" + (f", {early} too early to tell" if early else "") if conditions else theme.DASH),
     ]))
     _stock_chart(symbol)
 
@@ -762,7 +768,6 @@ def page_stock() -> None:
     with left:
         write(_author_box("Weinstein", signal_card.weinstein_checklist(row), signal_card.weinstein_line(row)))
         write(_author_box("O'Neil", signal_card.oneil_checklist(row), signal_card.oneil_line(row)))
-    conditions = [(label, bool(row.get(field, False))) for field, label in TREND_TEMPLATE_CONDITIONS if field in row.index]
     if conditions:
         with right:
             write(_author_box("Minervini trend-template checklist", conditions, signal_card.minervini_line(row)))
@@ -793,13 +798,13 @@ def page_stock() -> None:
         write(_all_numbers(row))
 
 
-def _author_box(title: str, conditions: list[tuple[str, bool]], conclusion: str) -> str:
+def _author_box(title: str, conditions: list[tuple[str, bool | None]], conclusion: str) -> str:
     """One author's evidence: their own checklist and their own conclusion, nobody else's.
 
     The conclusion is not free text: signal_card.py builds it from the row's own
     values, so it can only name a criterion the checklist already shows as met.
     """
-    met = sum(passed for _, passed in conditions)
+    met, _ = ui.met_count(conditions)
     closing = f'<div class="ws-note" style="margin-top:10px">{ui.esc(conclusion)}</div>' if conclusion else ""
     return (
         f'<div class="ws-box"><div class="ws-card-title"><div>{ui.esc(title)}</div><span class="num">{met}/{len(conditions)}</span></div>'
@@ -809,7 +814,7 @@ def _author_box(title: str, conditions: list[tuple[str, bool]], conclusion: str)
 
 def _all_numbers(row: pd.Series) -> str:
     """Every published field behind the page, each with its definition."""
-    health = [(label, bool(row.get(field, False))) for field, label in TREND_HEALTH_CONDITIONS if field in row.index]
+    health = [(label, signal_card.answer(row, field)) for field, label in TREND_HEALTH_CONDITIONS if field in row.index]
     ma30, close = to_float(row.get("MA_30W")), to_float(row.get("Close"))
     back = (ma30 / close - 1) * 100 if close else math.nan
     readiness = to_float(row.get("Stage1_Readiness"))
@@ -826,7 +831,7 @@ def _all_numbers(row: pd.Series) -> str:
             ("30-week MA slope", fmt_pct(row.get("MA_30W_Slope_10S_Pct")), "Change in that average over 10 sessions."),
             ("10-week MA", fmt_price(row.get("MA_10W")), "Same method, shorter. Not used for the stage."),
             ("50-DMA", fmt_price(row.get("SMA_50")), "Average of the last 50 closes."),
-            ("Below 50-DMA", ui.state_pill(row.get("Below_50DMA"), "warn"), "Turns a BUY into a HOLD. Does not change the stage."),
+            ("Below 50-DMA", ui.state_pill(signal_card.answer(row, "Below_50DMA"), "warn"), "Turns a BUY into a HOLD. Does not change the stage."),
         ]),
         ui.evidence_card("Volume", [
             ("Relative volume", fmt_ratio(row.get("Volume_Ratio")), "Last session against the average of the 50 before."),
@@ -839,7 +844,7 @@ def _all_numbers(row: pd.Series) -> str:
             ("Confirmed", ui.state_pill(row.get("Breakout_Confirmed"), "good"), "The breakout, plus up/down volume above 1.3."),
             ("In buy range", ui.state_pill(row.get("In_Buy_Range"), "good"), "Broke out in the last 10 sessions and is 0 to 5% past the pivot."),
             ("Breakout pivot", fmt_price(row.get("Breakout_Pivot")), "The price it broke out from, within the last 10 sessions."),
-            ("Within 3% of the 52-week high", ui.state_pill(row.get("Near_52W_High"), "good"), "Highest price in 52 calendar weeks."),
+            ("Within 3% of the 52-week high", ui.state_pill(signal_card.answer(row, "Near_52W_High"), "good"), "Highest price in 52 calendar weeks."),
         ]),
     ]
     if SNAP.has("Contraction_Ratio", "Trend_Template_Score"):
@@ -855,7 +860,7 @@ def _all_numbers(row: pd.Series) -> str:
             ("Stage 1 readiness", "Stage 1 only" if math.isnan(readiness) else f"{int(readiness)} of 5", "Even 5 of 5 keeps the Stage 1 label."),
         ]))
     if health:
-        met = sum(passed for _, passed in health)
+        met, _ = ui.met_count(health)
         cards.append(ui.card(f'<div class="ws-card-title"><div>Trend health (our own count)</div><span class="num">{met}/{len(health)}</span></div>' + ui.checklist(health)))
     return ui.evidence_grid(cards)
 
@@ -1064,7 +1069,7 @@ def records() -> dict[str, tuple[pd.DataFrame, pd.DataFrame]]:
     names = {"monthly": MAIN} | {column: k for k, (column, _, _) in VARIANTS.items()} | {"all": ALL, "universe": ALL, "nifty500": N500}
     data, lists = climb.load(), live_test.load()[1]
     mine = pd.DataFrame() if data["track"] is None else data["track"].rename(columns=names)
-    lists = pd.DataFrame() if lists is None else record.with_start(lists.rename(columns=names)[[*live_test.RULES, ALL, N500]])
+    lists = pd.DataFrame() if lists is None else record.with_start(lists.rename(columns=names)[[*live_test.RULES, ALL, N500]], mine.index if len(mine) else None)
     past, past_lists = (pd.DataFrame() if t is None else t.rename(columns=names) for t in (data["past"], live_test.load_past()))
     tri = pd.read_csv(TRI_FILE, index_col="date", parse_dates=True)["tri"] if TRI_FILE.exists() else pd.Series(dtype=float)
     mine, lists, past, past_lists = (t if t.empty else t.assign(**{TRI: record.against_index(t, N500, tri)}) for t in (mine, lists, past, past_lists))
