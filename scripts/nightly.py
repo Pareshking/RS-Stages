@@ -1,4 +1,5 @@
-"""Has the site updated before 5 AM IST: waits for the session's prices, starts the three updates, and checks that each one published.
+"""Has the site updated before 5 AM IST: waits for the session's prices, starts the three updates, sees that each one published, and
+checks the data (scripts/data_checks.py).
 
 GitHub starts scheduled runs hours late, by an amount that changes daily, but starts a run asked for by another run at once. So
 .github/workflows/nightly.yml is scheduled for the evening, long before the prices are due, and this script does the waiting.
@@ -16,6 +17,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rs_stages import climb, live_test, prices  # noqa: E402
+from scripts import data_checks  # noqa: E402
 
 DAY = pd.Timedelta(days=1)
 CLOSED = 16                             # by this hour in India the day's session is over
@@ -74,7 +76,7 @@ def main() -> None:
     print(f"Waiting for {want.date()}.", flush=True)
     if not behind(published(), want):
         print("Already published.")
-        return
+        return data_checks.main()
     while True:
         try:
             newest = ready()
@@ -103,7 +105,8 @@ def main() -> None:
             raise SystemExit(f"Not published for {newest.date()}: {', '.join(late)}.")
         time.sleep(30)
         late = behind(published(), newest)
-    print(f"Everything is published up to {newest.date()}, at {now():%H:%M} IST.")
+    print(f"Everything is published up to {newest.date()}, at {now():%H:%M} IST.", flush=True)
+    data_checks.main(tries=5)
 
 
 if __name__ == "__main__":

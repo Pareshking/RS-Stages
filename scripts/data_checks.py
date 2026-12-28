@@ -1,0 +1,219 @@
+"""Checks what is published on main, after each nightly update. Reads only. Exits 1 when something is wrong, so GitHub reports it.
+
+    python scripts/data_checks.py
+
+The formulas themselves are checked by the experts of docs/EXPERT_AUDIT.md whenever they change; this says when that is due.
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from rs_stages import climb, live_test, prices  # noqa: E402
+from rs_stages.ui.loaders import PANEL_URL  # noqa: E402
+
+FORMULAS = [f"rs_stages/{n}.py" for n in ("actions", "climb", "data", "live_test", "market", "movers", "pipeline", "prices", "quant", "record", "screener",
+                                         "signal_card")]
+AUDITED = "docs/expert_audit.json"          # the formula files as the experts last saw them
+APPENDED = ("live_test/track.csv", "live_test/daily.csv", "clean_climb/track.csv", "clean_climb/diary.csv", "data/nifty500_tri.csv")
+FROZEN = {"live_test/picks.csv": "afb19c27abc7f2dd8e4682c0f46fef3f845f2887d6f6b64b2630a0cf978d0322", "live_test/universe.csv": "ef9ac66f3bc9072c239a0d8da8353fb700139f2c8fcf3453f4e7e5cb7116f81e"}
+BIG_MOVE = 0.25         # a day's move past this is either real news or a split that was not adjusted for
+MANY_CHANGED = 0.25     # share of stocks whose Action changed in a day
+TRI_LATE = 3            # sessions the Nifty 500 with dividends may be behind
+
+
+def digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def git(*args: str) -> str:
+    return subprocess.run(["git", *args], check=True, capture_output=True, text=True, cwd=ROOT).stdout
+
+
+def some(names) -> str:
+    names = list(map(str, names))
+    return ", ".join(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8 else "")
+
+
+def check_research(now: pd.DataFrame, before: pd.DataFrame, universe: list[str], printed: pd.Series, session: pd.Timestamp) -> tuple[list[str], list[str]]:
+    """The main table: every stock once, on the right day, at NSE's own close, with possible values."""
+    wrong, look = [], []
+    names = now["Symbol"]
+    if names.duplicated().any() or set(names) != set(universe):
+        wrong.append(f"The main table and the index list differ: {some(sorted(set(names) ^ set(universe)) or names[names.duplicated()])}.")
+    if late := list(names[pd.to_datetime(now["Date"]) != session]):
+        wrong.append(f"{len(late)} stocks are not on {session.date()}: {some(late)}.")
+    t = now.drop_duplicates("Symbol").set_index("Symbol")
+    nse = printed.reindex(t.index)
+    if absent := list(t.index[nse.isna()]):
+        look.append(f"Not in NSE's file for {session.date()}: {some(absent)}.")
+    if off := list(t.index[(t["Close"] / nse - 1).abs() > 0.0005]):
+        wrong.append(f"The close differs from NSE's for {len(off)} stocks: {some(off)}.")
+    impossible = (t["Close"] > t["High_52W"] * 1.0001) | (t["Close"] < t["Low_52W"] * 0.9999) | ~t["RS_Score"].dropna().between(1, 99).reindex(t.index, fill_value=True)
+    if impossible.any():
+        wrong.append(f"Impossible 52-week high, low or RS: {some(t.index[impossible])}.")
+    if t["Action"].isna().any():
+        wrong.append(f"No Action for {some(t.index[t['Action'].isna()])}.")
+    changed = (t["Action"] != before.set_index("Symbol")["Action"].reindex(t.index)).mean()
+    if changed > MANY_CHANGED:
+        look.append(f"{changed:.0%} of stocks changed Action in one day.")
+    return wrong, look
+
+
+def check_panel(dates: pd.DatetimeIndex, symbols: list[str], close: np.ndarray, now: pd.DataFrame, session: pd.Timestamp) -> tuple[list[str], list[str]]:
+    """The chart prices: same day and same closes as the main table."""
+    if dates[-1] != session:
+        return [f"The chart prices end on {dates[-1].date()}, not {session.date()}."], []
+    wrong, look = [], []
+    last = pd.Series(close[-1], symbols, dtype=float)
+    table = now.set_index("Symbol")["Close"]
+    if off := list(table.index[~((last.reindex(table.index) / table - 1).abs() < 1e-5)]):
+        wrong.append(f"The chart prices and the main table differ for {some(off)}.")
+    move = pd.Series(close[-1] / close[-2] - 1, symbols, dtype=float).dropna()
+    if len(big := move[move.abs() > BIG_MOVE]):
+        look.append("Moved over 25% in a day, so check for a split or bonus: " + some(f"{s} {m:+.0%}" for s, m in big.items()) + ".")
+    return wrong, look
+
+
+def check_breadth(breadth: pd.DataFrame, now: pd.DataFrame, session: pd.Timestamp) -> list[str]:
+    row = breadth.iloc[-1]
+    known = now["MA_30W"].notna()
+    above = int((now["Close"] > now["MA_30W"])[known].sum())
+    if pd.Timestamp(row["Date"]) != session or int(row["Above_MA_30W"]) != above or int(row["Symbols"]) != int(known.sum()):
+        return [f"The share of stocks above the 30-week line does not add up: {above} of {int(known.sum())} in the main table, {row.to_dict()} published."]
+    return []
+
+
+def check_surge(held: pd.DataFrame, track: pd.DataFrame, diary: pd.DataFrame, close: pd.DataFrame, session: pd.Timestamp) -> list[str]:
+    """Holdings add up to the published value, are priced at the close, and the day's gains add up to the day's change."""
+    if track.index[-1] != session:
+        return [f"The Surge portfolio ends on {track.index[-1].date()}, not {session.date()}."]
+    wrong = []
+    for book, total in held.groupby("book")["value"].sum().items():
+        if abs(total - track[book].iloc[-1]) > 0.001:
+            wrong.append(f"Surge: the holdings of '{book}' add up to {total:.4f}, the record says {track[book].iloc[-1]:.4f}.")
+    today = diary[diary["date"] == session].groupby("book")["gain"].sum()
+    for book, gain in today.items():
+        change = track[book].iloc[-1] - track[book].iloc[-2]
+        if abs(gain - change) > 0.001:
+            wrong.append(f"Surge: the day's gains of '{book}' add up to {gain:.4f}, the record moved {change:.4f}.")
+    for book in ("monthly", "weekly"):
+        if (n := (held.loc[held["book"] == book, "symbol"] != climb.CASH).sum()) > climb.SIZE:
+            wrong.append(f"Surge: '{book}' holds {n} stocks.")
+    stocks = held[held["symbol"].isin(close.columns)]
+    paid = np.array([close.at[r.bought, r.symbol] if r.bought in close.index else np.nan for r in stocks.itertuples()])
+    due = stocks["amount"] * close.loc[session].reindex(stocks["symbol"]).to_numpy() / paid
+    if (bad := (stocks["value"] / due - 1).abs() > 0.0005).any():
+        wrong.append(f"Surge: not valued at the close: {some(sorted(set(stocks.loc[bad, 'symbol'])))}.")
+    return wrong
+
+
+def check_live(grown: pd.Series, track: pd.DataFrame, picks: pd.DataFrame, universe: pd.DataFrame, close: pd.DataFrame, session: pd.Timestamp) -> list[str]:
+    """Each list's value from its own stocks' growth, and that growth from the closes."""
+    due = min(session, live_test.END)
+    if track.index[-1] != due:
+        return [f"The Live test ends on {track.index[-1].date()}, not {due.date()}."]
+    wrong = []
+    cost = pd.Series(live_test.COST[universe["tier"]], universe["symbol"])
+    net = 100 * grown.reindex(cost.index) * (1 - cost) / (1 + cost)
+    values = {"universe": net.mean()} | {k: net[rows["symbol"]].mean() for k, rows in picks.groupby("strategy")}
+    for name, value in values.items():
+        if abs(value - track[name].iloc[-1]) > 0.001:
+            wrong.append(f"Live test: {name} should be {value:.4f}, the record says {track[name].iloc[-1]:.4f}.")
+    traded = [s for s in grown.index if s in close and close.loc[[live_test.ENTRY, due], s].notna().all()]
+    real = close.loc[due, traded] / close.loc[live_test.ENTRY, traded]
+    if off := list(real.index[(grown[traded] / real - 1).abs() > 0.0005]):
+        wrong.append(f"Live test: growth does not match the closes for {some(off)}.")
+    return wrong
+
+
+def check_sessions(name: str, days: pd.DatetimeIndex, sessions: pd.DatetimeIndex) -> list[str]:
+    """No session missing, doubled or invented in a daily record."""
+    due = sessions[(sessions >= days[0]) & (sessions <= days[-1])]
+    return [] if days.equals(due) else [f"{name}: wrong days: {some(d.date() for d in days.symmetric_difference(due)) or 'out of order or doubled'}."]
+
+
+def check_unchanged(name: str, old: str, new: str) -> list[str]:
+    """Recorded days are only ever added to."""
+    return [] if new.startswith(old) else [f"{name}: a recorded day was changed."]
+
+
+def check_formulas(record: dict[str, str], current: dict[str, str]) -> list[str]:
+    changed = sorted(f for f in {*record, *current} if record.get(f) != current.get(f))
+    return [f"Formulas changed since the last full expert audit, so one is due (docs/EXPERT_AUDIT.md): {', '.join(changed)}."] if changed else []
+
+
+def run() -> tuple[list[str], list[str]]:
+    git("fetch", "--quiet", "--depth=60", "origin", "main")
+    main = git("rev-parse", "FETCH_HEAD").strip()
+
+    def text(path: str, at: str = main) -> str:
+        return git("show", f"{at}:{path}")
+
+    def table(path: str, **kw) -> pd.DataFrame:
+        return pd.read_csv(io.StringIO(text(path)), **kw)
+
+    by_day = dict(index_col=0, parse_dates=True)
+    now, before = table("data/latest_research.csv"), table("data/previous_research.csv")
+    session = pd.to_datetime(now["Date"]).max()
+    listed = [s for s in table("data/ind_niftytotalmarket_list.csv")["Symbol"].astype(str) if not s.startswith("DUMMY")]
+    index = prices.index_close()
+    close = pd.read_parquet(prices.fetch(prices.NSE)).loc[climb.START:session]
+    raw = prices.bhavcopy(session)
+    raw = raw[raw["series"].isin(list(prices.SERIES))].assign(rank=lambda d: d["series"].map(prices.SERIES)).sort_values("rank", kind="stable")
+    wrong, look = check_research(now, before, listed, raw.drop_duplicates("symbol").set_index("symbol")["close"].astype(float), session)
+    if session != index.index[-1]:
+        wrong.append(f"The main table is for {session.date()}, but prices reach {index.index[-1].date()}.")
+    with np.load(prices.fetch(PANEL_URL), allow_pickle=False) as p:
+        more = check_panel(pd.DatetimeIndex(p["dates"]), [str(s) for s in p["symbols"]], p["close"].astype(float), now, session)
+    wrong, look = wrong + more[0], look + more[1]
+    wrong += check_breadth(table("data/breadth_history.csv"), now, session)
+
+    track = table("clean_climb/track.csv", **by_day)
+    wrong += check_surge(table("clean_climb/holdings.csv", parse_dates=["bought"]), track, table("clean_climb/diary.csv", parse_dates=["date"]), close, session)
+    live = table("live_test/track.csv", **by_day)
+    wrong += check_live(table("live_test/stocks.csv", index_col=0)["growth"], live, table("live_test/picks.csv"), table("live_test/universe.csv"), close, session)
+    tri = table("data/nifty500_tri.csv", **by_day)
+    for name, days in (("Surge", track.index), ("Live test", live.index), ("Nifty 500 with dividends", tri.index)):
+        wrong += check_sessions(name, days, index.index)
+    if (late := int((index.index > tri.index[-1]).sum())) > TRI_LATE:
+        wrong.append(f"The Nifty 500 with dividends is {late} sessions behind.")
+
+    for path in APPENDED:
+        commits = git("log", "-2", "--format=%H", main, "--", path).split()
+        if len(commits) == 2 and git("ls-tree", commits[1], "--", path):
+            wrong += check_unchanged(path, text(path, commits[1]), text(path))
+    wrong += [f"{path} was frozen on 24 Dec 2026 and has changed." for path, known in FROZEN.items() if digest(text(path)) != known]
+    wrong += check_formulas(json.loads(text(AUDITED))["files"], {f: digest(text(f)) for f in FORMULAS})
+    return wrong, look
+
+
+def main(tries: int = 1) -> None:
+    """`tries`: the chart prices are published a few seconds after the main table, so the nightly run looks again before it complains."""
+    for left in range(tries - 1, -1, -1):
+        wrong, look = run()
+        if not wrong or not left:
+            break
+        time.sleep(60)
+    lines = [f"WRONG: {w}" for w in wrong] + [f"Worth a look: {x}" for x in look] or ["All data checks passed."]
+    print("\n".join(lines), flush=True)
+    if summary := os.getenv("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a", encoding="utf-8") as f:
+            f.write("## Data checks\n" + "\n".join(f"- {x}" for x in lines) + "\n")
+    if wrong:
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

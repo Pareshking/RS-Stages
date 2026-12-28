@@ -63,7 +63,7 @@ GitHub starts scheduled runs 2 to 7 hours late, so the times below are when a ru
 
 | Workflow | Fires | Purpose |
 | --- | --- | --- |
-| `nightly.yml` | 14:37, 16:37 and 18:37 UTC / 20:07, 22:07 and 00:07 IST, Mon-Fri | Aims to have the whole site updated before 5 AM IST. Waits for the session's prices (around midnight IST), starts the audit, live test and climb updates, and fails if any has not published within 30 minutes. |
+| `nightly.yml` | 14:37, 16:37 and 18:37 UTC / 20:07, 22:07 and 00:07 IST, Mon-Fri | Aims to have the whole site updated before 5 AM IST. Waits for the session's prices (around midnight IST), starts the audit, live test and climb updates, and fails if any has not published within 30 minutes. Then runs `scripts/data_checks.py` on what was published, and fails if anything is wrong. |
 | `real_data_audit.yml` | 01:17 UTC / 6:47 IST, Tue-Sat | The morning after each Mon-Fri session. The non-zero minute avoids GitHub's documented top-of-hour scheduler load; workflow-file changes also trigger one controlled recovery run. |
 | `audit_watchdog.yml` | 02:17 UTC / 7:47 IST, Tue-Sat | Checks the actual `price_panel.npz` release asset freshness and dispatches the audit with `GITHUB_TOKEN` when stale. It no longer depends on a PAT secret. |
 | `live_test.yml`, `climb.yml` | 02:07 and 02:22 UTC, Tue-Sat; 13:07 and 13:22 UTC, Mon-Fri | The live test lists and the Surge portfolios, when the nightly run missed them. |
