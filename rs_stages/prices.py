@@ -26,6 +26,7 @@ SERIES = {"EQ": 0, "BE": 1, "RR": 1, "IV": 1, "BZ": 2, "T0": 3, "SM": 4, "ST": 4
 MAX_DAYS = 15       # days asked of NSE in one run; more means Paresh's Saturday file has stopped
 MAX_UNLIKE = 0.02   # share of stocks whose NSE close may differ from Paresh's on the newest day
 READY_HOUR = 10     # by this hour in India the morning's update has normally finished
+CORPORATE_ACTION = 0.205    # NSE lets these stocks move at most 20% a day, so a printed price that moves more was split, or similar
 MAX_MISSING = 1     # weekdays without prices; one may be a market holiday, more fails the job so that GitHub reports it
 
 
@@ -158,3 +159,27 @@ def closes(symbols: list[str], start: pd.Timestamp, last: pd.Timestamp) -> pd.Da
         other = other.xs("Close", axis=1, level=1).reindex(index=out.index)
         out = out.join(other[[s for s in rest if s in other]])
     return out.assign(NIFTY_500=index.reindex(out.index)).dropna(subset="NIFTY_500")
+
+
+def fill_from_nse(close: pd.DataFrame, symbols: list[str], since: pd.Timestamp) -> pd.DataFrame:
+    """`close` with NSE's own closes from `since` on for the stocks that traded on days it has no price for.
+
+    These are the smallest stocks, which Paresh's files leave out or stop updating. NSE's prices are as printed, so a day that moves
+    more than a day can is taken as a split and counted as no move. A bonus smaller than one for four would be missed.
+    """
+    days = close.index[close.index >= since]
+    short = [s for s in symbols if s not in close or close.loc[days, s].isna().any()]
+    if not short or not len(days):
+        return close
+    rows = as_printed(days)
+    rows = rows[rows["symbol"].isin(short)]
+    rows = rows.assign(rank=rows["series"].map(SERIES)).sort_values("rank", kind="stable").drop_duplicates(["date", "symbol"])
+    printed = rows.pivot(index="date", columns="symbol", values="close").reindex(days).astype(float)
+    out = close.copy()
+    for s in printed:
+        if s in close and not (printed[s].notna() & close.loc[days, s].isna()).any():
+            continue            # it did not trade on the missing days
+        move = printed[s].ffill().pct_change(fill_method=None).fillna(0.0)
+        value = printed[s].dropna().iloc[0] * (1 + move.where(move.abs() <= CORPORATE_ACTION, 0.0)).cumprod()
+        out[s] = value.where(printed[s].notna()).reindex(close.index)
+    return out

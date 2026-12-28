@@ -261,14 +261,26 @@ def change_row(label: str, count: int, items: Iterable[Any], limit: int = 5) -> 
     return f'<div class="ws-change"><span class="n">{count}</span><span class="l">{esc(label)}</span><span class="s">{names}{more}</span></div>'
 
 
-def checklist(items: Sequence[tuple[str, bool]]) -> str:
-    """Evidence checklist with a pass/fail mark per condition."""
-    return "".join(
-        f'<div class="ws-check{"" if passed else " off"}"><span class="ws-check-mark {"up" if passed else "down"}" '
-        f'role="img" aria-label="{"met" if passed else "not met"}">{"✓" if passed else "✕"}</span>'
-        f"<span>{esc(label)}</span></div>"
-        for label, passed in items
-    )
+#: What a condition can be: css class, spoken label, mark. None: the stock is too new to tell.
+MARKS = {True: ("up", "met", "✓"), False: ("down", "not met", "✕"), None: ("", "too little history to tell", DASH)}
+
+
+def checklist(items: Sequence[tuple[str, bool | None]]) -> str:
+    """Evidence checklist with a mark per condition."""
+    out = []
+    for label, passed in items:
+        tone, spoken, mark = MARKS[passed]
+        out.append(f'<div class="ws-check{"" if passed else " off"}"><span class="ws-check-mark {tone}" role="img" aria-label="{spoken}">{mark}</span>'
+                   f"<span>{esc(label)}</span></div>")
+    if any(passed is None for _, passed in items):
+        out.append(f'<div class="ws-note" style="margin-top:8px">{DASH} means too little price history to tell yet, so it is not a fail.</div>')
+    return "".join(out)
+
+
+def met_count(items: Sequence[tuple[str, bool | None]]) -> tuple[int, int]:
+    """How many conditions are met, and how many cannot be told yet."""
+    answers = [passed for _, passed in items]
+    return answers.count(True), answers.count(None)
 
 
 #: Tone for a boolean condition. "good" means True is favourable evidence,

@@ -16,11 +16,15 @@ FREQUENCIES = {"Daily": "D", "Weekly": "W-FRI", "Monthly": "M", "Quarterly": "Q-
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
-def with_start(track: pd.DataFrame) -> pd.DataFrame:
-    """Add the money put in (100) as a first row when the first recorded day already carries buying costs."""
+def with_start(track: pd.DataFrame, sessions: pd.DatetimeIndex | None = None) -> pd.DataFrame:
+    """Add the money put in (100) as a first row when the first recorded day already carries buying costs.
+
+    It is dated the last of `sessions` before that day, or the weekday before when they do not go back that far."""
     if track.empty or (track.iloc[0] == 100).all():
         return track
-    return pd.concat([pd.DataFrame(100.0, [track.index[0] - pd.offsets.BDay()], track.columns), track])
+    first = track.index[0]
+    earlier = [] if sessions is None else sessions[sessions < first]
+    return pd.concat([pd.DataFrame(100.0, [earlier[-1] if len(earlier) else first - pd.offsets.BDay()], track.columns), track])
 
 
 def against_index(track: pd.DataFrame, price: str, index: pd.Series) -> pd.Series:
