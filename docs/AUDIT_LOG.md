@@ -40,3 +40,21 @@
 - **Class:** Operations
 - **Finding:** `gh workflow run` ran without a checkout or `--repo` and exited with "not a git repository".
 - **Resolution:** The repository is named explicitly.
+
+## 2026-12-29 — Full expert audit after #19 and #22
+
+Four experts, session 29 Dec 2026. No wrong published number: prices, 750 stocks on every calculated column, the three portfolios and about 194,000
+values on the live site. PTC's 11.4% price cut on 10 Aug 2026 is right (dividend of ₹23, over the 10% rule). Open until the owner decides:
+
+| # | Finding | Rechecked |
+|---|---|---|
+| 1 | A stock that only changes its symbol is sold by the BUY portfolio at the weekly check and by Surge at the review: a holding outside today's index list counts as gone. No holding is affected now | Code read; the expert replayed HEG to HEGAM |
+| 2 | "Equal-weight universe" is never rebalanced live but monthly in the backtests. BUY backtest: 15.5% a year the live way, 12.8% as shown, so the lead is about 11 points, not 14 | Recomputed |
+| 3 | Back after a menu tap needs two presses | Repeated on the live site |
+| 4 | The address does not follow a tapped stock or portfolio, so a refresh or a copied link opens another page; tapping the chosen portfolio again shows Surge | No |
+| 5 | Backtest table: the BUY rows end 28 Dec, the others 24 Dec, and the page does not say so | Files read |
+| 6 | Wording: "In buy range" and the BUY reason leave out "no other breakout in the 10 sessions before"; VCP leaves out Stage 2 and base depth; heavy selling is 0.7 on the page, 0.6 in the spec | Page text read |
+| 7 | 18 new listings show no 3- and 6-month returns although they have them; a rule they are too new for counts as failed in the template score | No |
+| 8 | The day a portfolio buys shows the Nifty 500 as +0.0% without a reason; a split corrected late leaves a false dip in the record | No |
+
+Not checked: the TRI against NSE (NSE's service answered with an error page), a real phone, the backtests of Surge and S1 to S6.
