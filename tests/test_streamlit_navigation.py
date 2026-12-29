@@ -17,7 +17,7 @@ SECTIONS = {
     "Today": ["Dashboard"],
     "Stocks": ["Screener", "Setups"],
     "Market": ["Market", "Industries", "Movers"],
-    "Portfolios": ["Track record", "Surge portfolio", "Surge", "Live test"],
+    "Portfolios": ["Track record", "Surge portfolio", "Surge", "BUY portfolio", "Live test"],
     "Guide": ["Methodology"],
 }
 

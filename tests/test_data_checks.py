@@ -72,6 +72,7 @@ def test_surge():
     assert any("add up to 101" in w for w in c.check_surge(held.assign(value=[56.0, 45.0]), track, diary, close, DAY))
     assert any("day's gains" in w for w in c.check_surge(held, track, diary.assign(gain=[4.0, 0.0]), close, DAY))
     assert any("not valued at the close: A" in w for w in c.check_surge(held, track, diary, close * np.array([[1], [1.1]]), DAY))
+    assert c.check_surge(held, track[:1], diary, close, DAY, "BUY")[0].startswith("The BUY portfolio ends on")
     many = pd.concat([held] * (climb.SIZE + 1))
     assert any("holds 21 stocks" in w for w in c.check_surge(many, track, diary, close, DAY))
 

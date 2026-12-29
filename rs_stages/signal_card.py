@@ -123,7 +123,9 @@ def wait_note(row: Any, action: Any) -> str:
     rs = _num(row.get("RS_Score"))
     reasons: list[str] = []
 
-    if stage != "Stage 2":
+    if not str(stage).startswith("Stage"):
+        reasons.append("Too little price history for a stage; the guide requires Stage 2 before buying")
+    elif stage != "Stage 2":
         reasons.append(f"{stage} — the guide requires Stage 2 before buying")
     if math.isfinite(rs) and rs < RS_LEADERSHIP:
         shortfall = RS_LEADERSHIP - rs

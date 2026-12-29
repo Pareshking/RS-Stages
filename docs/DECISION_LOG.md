@@ -799,3 +799,10 @@ the average stock but not BUY, and 2023 made much of it (docs/research/NO_OVERLA
 
 The owner asked for weekly data and clear exits. Of 17 exits, "sell when weekly RS falls under 50" was chosen on 2010-2020 for every list. On later years it passed for BUY and failed for the three-author lists. Holding six months to
 a year did about as well, and tight stops did worse (docs/research/WEEKLY_EXIT_TEST_RESULTS_2026-12-29.md). The site is unchanged.
+
+### D-2.7.0 — The BUY portfolio, an experiment beside Surge
+
+The owner asked for a paper portfolio of the BUY list with the exit that passed (D-2.6.8), and whether to sell at RS 70 instead of 50. It holds 20 BUY stocks, highest RS first, and sells when the RS at a week's last close
+is below 50. RS 70 stayed out: with every BUY stock held it was about a point a year better at 0.15% a side and equal at 0.5%, worse on 1999-2009, and it trades a third more; with 20 stocks it did worse.
+The live code run on old prices gives 26.9% a year from 29 Oct 2021 with a 34% max drawdown, against 12.8% for every stock and 30.6% for Surge. Taking BUY stocks in random order gave 16% to 26% in eight tries, so much of the
+gap can be luck. The first list was committed on 29 Dec 2026 before the market opened and is bought at that day's close, a day after the other portfolios. Its own files and its own step in the daily job keep Surge's record untouched.

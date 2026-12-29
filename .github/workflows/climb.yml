@@ -29,6 +29,10 @@ jobs:
             sleep 60
           done
           exit 1
+      - name: Add the session to the BUY portfolio
+        id: buy_list
+        continue-on-error: true         # Surge is published even when this fails
+        run: python scripts/buy_list_update.py
       - name: Add the Nifty 500 with dividends
         id: tri
         continue-on-error: true         # the portfolios are published even when the index site does not answer
@@ -38,7 +42,7 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add clean_climb data/nifty500_tri.csv
+          git add clean_climb buy_list data/nifty500_tri.csv
           if git diff --cached --quiet; then
             echo "Nothing new."
             exit 0
@@ -49,6 +53,6 @@ jobs:
             git pull --rebase origin main
           done
           exit 1
-      - name: Report a missing index value
-        if: steps.tri.outcome == 'failure'
+      - name: Report a failed part
+        if: steps.tri.outcome == 'failure' || steps.buy_list.outcome == 'failure'
         run: exit 1

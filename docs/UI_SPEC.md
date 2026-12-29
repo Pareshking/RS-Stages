@@ -53,9 +53,10 @@ filters (`?view=Screener&industry=Healthcare`, `?view=Stock&symbol=TCS`). Older 
 | Market | Overview (`Market`) | How many stocks take part, and how that moved. |
 | | `Industries` | Industries by median RS. |
 | | What changed (`Movers`) | Stocks that crossed a line between the last two closes, one kind at a time. |
-| Portfolios | `Track record` | How every paper portfolio is doing: by period, day, week, month, quarter and year. One choice, live record or backtest, applies to the whole page; the two are never joined into one figure. All portfolios start on the same day. Surge carries the "Main" tag and comes first; The Surge variants and S1 to S6 are called experiments. Beside any backtest figure the page says how the rule was chosen. |
+| Portfolios | `Track record` | How every paper portfolio is doing: by period, day, week, month, quarter and year. One choice, live record or backtest, applies to the whole page; the two are never joined into one figure. All portfolios start on 28 Dec 2026, except the BUY portfolio, which starts a day later and says so. Surge carries the "Main" tag and comes first; The Surge variants, the BUY portfolio and S1 to S6 are called experiments. Beside any backtest figure the page says how the rule was chosen. |
 | | `Surge portfolio` | The 20-stock paper portfolio picked by surge score. |
 | | Surge scores (`Surge`) | Every stock's score. |
+| | `BUY portfolio` | The 20-stock paper portfolio that follows the site's BUY list and sells below RS 50. |
 | | `Live test` | Six fixed lists followed for a year. |
 | Guide | `Methodology` | What the numbers mean, what Surge is (never its formula, nor Next in line's), and the published stage, RS and signal formulas, and a glossary. |
 | (search, or any stock name) | `Stock` | One stock. |
