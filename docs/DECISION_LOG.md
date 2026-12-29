@@ -811,3 +811,8 @@ gap can be luck. 15 of its first 20 stocks are also in Surge and the two moved a
 
 The owner asked for a worst rank held, a limit on the distance from the 52-week high, or a moving average, tested first. Of 30 rules, a worst rank held of 60 was best on 2010-2020 and then lost to today's rule in all 25 runs on the Total Market
 since 2021. No rule passed (docs/research/BUY_EXIT_TEST_RESULTS_2026-12-29.md). Selling 20% below the high kept the return with smaller falls, but 18% and 22% did not on the Total Market, so it was not adopted. The site is unchanged.
+
+### D-2.7.2 — No cash rule for the BUY portfolio
+
+The owner asked for Surge's cash rule to be tested on the BUY portfolio: half in cash while the Nifty 500 is below its 200-day average. On the Total Market since 2021 it cost about 7 points a year for a max drawdown 3 points smaller, and always keeping
+11% in cash did better. It helped only in 1999-2009 (docs/research/BUY_CASH_TEST_RESULTS_2026-12-29.md). A limit of 25% below the 52-week high, also asked for, had already failed in D-2.7.1. The site is unchanged.
