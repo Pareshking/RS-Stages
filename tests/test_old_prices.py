@@ -30,7 +30,7 @@ def test_the_page_shows_the_date_of_its_prices(view):
     assert "Prices are from the close on" in _markdown(_app(view))
 
 
-@pytest.mark.parametrize("view", ["Dashboard", "Screener", "Setups", "Stock", "Surge", "Surge portfolio", "Track record"])
+@pytest.mark.parametrize("view", ["Dashboard", "Screener", "Setups", "Stock", "Surge", "Surge portfolio", "BUY portfolio", "Track record"])
 def test_every_page_warns_once_when_its_prices_are_old(view, monkeypatch):
     monkeypatch.setattr(prices, "is_old", lambda newest: True)
     assert _markdown(_app(view)).count(WARNING) == 1

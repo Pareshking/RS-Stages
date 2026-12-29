@@ -171,7 +171,7 @@ def test_the_past_table_has_every_portfolio_and_says_why_it_flatters(not_started
     assert head == ["Portfolio", "Since inception", "CAGR", "Excess return (pp a year)", "Max drawdown"]
     names = [r[0] for r in rows]
     assert names[0] == "Surge portfolio Main" and names[1].startswith("Experiments") and sum("Main" in n for n in names) == 1
-    assert [n.split(" ·")[0] for n in names[4:10]] == list(lt.RULES) and names[2:4] == ["Surge weekly rebalance", "Surge with 200-DMA cash filter"] and names[-1] == "Nifty 500 TRI (total return)"
+    assert [n.split(" ·")[0] for n in names[5:11]] == list(lt.RULES) and names[2:5] == ["Surge weekly rebalance", "Surge with 200-DMA cash filter", "BUY portfolio"] and names[-1] == "Nifty 500 TRI (total return)"
     got = {n.split(" ·")[0]: r for n, r in zip(names, rows)}
     past = lt.load_past()
     a_year = r.summary(past)["CAGR"]

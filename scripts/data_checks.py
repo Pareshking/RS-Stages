@@ -20,14 +20,16 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from rs_stages import climb, live_test, prices  # noqa: E402
+from rs_stages import buy_list, climb, live_test, prices  # noqa: E402
 from rs_stages.ui.loaders import PANEL_URL  # noqa: E402
 
-FORMULAS = [f"rs_stages/{n}.py" for n in ("actions", "climb", "data", "live_test", "market", "movers", "pipeline", "prices", "quant", "record", "screener",
+FORMULAS = [f"rs_stages/{n}.py" for n in ("actions", "buy_list", "climb", "data", "live_test", "market", "movers", "pipeline", "prices", "quant", "record", "screener",
                                          "signal_card")]
 AUDITED = "docs/expert_audit.json"          # the formula files as the experts last saw them
-APPENDED = ("live_test/track.csv", "live_test/daily.csv", "clean_climb/track.csv", "clean_climb/diary.csv", "data/nifty500_tri.csv")
-FROZEN = {"live_test/picks.csv": "afb19c27abc7f2dd8e4682c0f46fef3f845f2887d6f6b64b2630a0cf978d0322", "live_test/universe.csv": "ef9ac66f3bc9072c239a0d8da8353fb700139f2c8fcf3453f4e7e5cb7116f81e"}
+APPENDED = ("live_test/track.csv", "live_test/daily.csv", "clean_climb/track.csv", "clean_climb/diary.csv", "buy_list/track.csv", "buy_list/diary.csv",
+            "data/nifty500_tri.csv")
+FROZEN = {"buy_list/first_list.csv": "c30648743fc087c939f5ce7fcc5ee8db67e9fad96b0411eb7653bd439e5db3ab",
+          "live_test/picks.csv": "afb19c27abc7f2dd8e4682c0f46fef3f845f2887d6f6b64b2630a0cf978d0322", "live_test/universe.csv": "ef9ac66f3bc9072c239a0d8da8353fb700139f2c8fcf3453f4e7e5cb7116f81e"}
 BIG_MOVE = 0.25         # a day's move past this is either real news or a split that was not adjusted for
 MANY_CHANGED = 0.25     # share of stocks whose Action changed in a day
 TRI_LATE = 3            # sessions the Nifty 500 with dividends may be behind
@@ -95,27 +97,29 @@ def check_breadth(breadth: pd.DataFrame, now: pd.DataFrame, session: pd.Timestam
     return []
 
 
-def check_surge(held: pd.DataFrame, track: pd.DataFrame, diary: pd.DataFrame, close: pd.DataFrame, session: pd.Timestamp) -> list[str]:
+def check_surge(held: pd.DataFrame, track: pd.DataFrame, diary: pd.DataFrame, close: pd.DataFrame, session: pd.Timestamp, name: str = "Surge") -> list[str]:
     """Holdings add up to the published value, are priced at the close, and the day's gains add up to the day's change."""
     if track.index[-1] != session:
-        return [f"The Surge portfolio ends on {track.index[-1].date()}, not {session.date()}."]
+        return [f"The {name} portfolio ends on {track.index[-1].date()}, not {session.date()}."]
     wrong = []
     for book, total in held.groupby("book")["value"].sum().items():
         if abs(total - track[book].iloc[-1]) > 0.001:
-            wrong.append(f"Surge: the holdings of '{book}' add up to {total:.4f}, the record says {track[book].iloc[-1]:.4f}.")
+            wrong.append(f"{name}: the holdings of '{book}' add up to {total:.4f}, the record says {track[book].iloc[-1]:.4f}.")
     today = diary[diary["date"] == session].groupby("book")["gain"].sum()
     for book, gain in today.items():
         change = track[book].iloc[-1] - track[book].iloc[-2]
         if abs(gain - change) > 0.001:
-            wrong.append(f"Surge: the day's gains of '{book}' add up to {gain:.4f}, the record moved {change:.4f}.")
-    for book in ("monthly", "weekly"):
+            wrong.append(f"{name}: the day's gains of '{book}' add up to {gain:.4f}, the record moved {change:.4f}.")
+    for book in held["book"].unique():
+        if book in ("all", climb.HALF):
+            continue
         if (n := (held.loc[held["book"] == book, "symbol"] != climb.CASH).sum()) > climb.SIZE:
-            wrong.append(f"Surge: '{book}' holds {n} stocks.")
+            wrong.append(f"{name}: '{book}' holds {n} stocks.")
     stocks = held[held["symbol"].isin(close.columns)]
     paid = np.array([close.at[r.bought, r.symbol] if r.bought in close.index else np.nan for r in stocks.itertuples()])
     due = stocks["amount"] * close.loc[session].reindex(stocks["symbol"]).to_numpy() / paid
     if (bad := (stocks["value"] / due - 1).abs() > 0.0005).any():
-        wrong.append(f"Surge: not valued at the close: {some(sorted(set(stocks.loc[bad, 'symbol'])))}.")
+        wrong.append(f"{name}: not valued at the close: {some(sorted(set(stocks.loc[bad, 'symbol'])))}.")
     return wrong
 
 
@@ -182,10 +186,13 @@ def run() -> tuple[list[str], list[str]]:
 
     track = table("clean_climb/track.csv", **by_day)
     wrong += check_surge(table("clean_climb/holdings.csv", parse_dates=["bought"]), track, table("clean_climb/diary.csv", parse_dates=["date"]), close, session)
+    buys = table("buy_list/track.csv", **by_day)
+    if session > buy_list.START:
+        wrong += check_surge(table("buy_list/holdings.csv", parse_dates=["bought"]), buys, table("buy_list/diary.csv", parse_dates=["date"]), close, session, "BUY")
     live = table("live_test/track.csv", **by_day)
     wrong += check_live(table("live_test/stocks.csv", index_col=0)["growth"], live, table("live_test/picks.csv"), table("live_test/universe.csv"), close, session)
     tri = table("data/nifty500_tri.csv", **by_day)
-    for name, days in (("Surge", track.index), ("Live test", live.index), ("Nifty 500 with dividends", tri.index)):
+    for name, days in (("Surge", track.index), ("BUY portfolio", buys.index), ("Live test", live.index), ("Nifty 500 with dividends", tri.index)):
         wrong += check_sessions(name, days, index.index)
     if (late := int((index.index > tri.index[-1]).sum())) > TRI_LATE:
         wrong.append(f"The Nifty 500 with dividends is {late} sessions behind.")
@@ -194,7 +201,7 @@ def run() -> tuple[list[str], list[str]]:
         commits = git("log", "-2", "--format=%H", main, "--", path).split()
         if len(commits) == 2 and git("ls-tree", commits[1], "--", path):
             wrong += check_unchanged(path, text(path, commits[1]), text(path))
-    wrong += [f"{path} was frozen on 24 Dec 2026 and has changed." for path, known in FROZEN.items() if digest(text(path)) != known]
+    wrong += [f"{path} was frozen before its first trade and has changed." for path, known in FROZEN.items() if digest(text(path)) != known]
     wrong += check_formulas(json.loads(text(AUDITED))["files"], {f: digest(text(f)) for f in FORMULAS})
     return wrong, look
 

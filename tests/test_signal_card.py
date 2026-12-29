@@ -115,6 +115,12 @@ def test_a_wait_names_every_missing_condition():
     assert "below the 50-DMA" in note
 
 
+@pytest.mark.parametrize("stage", [None, float("nan")])
+def test_wait_note_says_when_there_is_too_little_history(stage):
+    note = wait_note(_row(Stage=stage), "WAIT")
+    assert note.startswith("Too little price history for a stage") and "nan" not in note
+
+
 def test_no_wait_note_when_the_action_is_not_waiting():
     assert wait_note(_row(), "BUY★") == ""
 
