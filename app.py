@@ -1432,6 +1432,15 @@ def page_surge_portfolio() -> None:
 
 
 # --- BUY portfolio ----------------------------------------------------------
+def shared_with_surge(symbols) -> str:
+    """How alike the two portfolios are. Without it, two good results would look like two confirmations."""
+    held = climb.load()["holdings"]
+    if held is None:
+        return ""
+    both = set(symbols) & set(held.loc[held["book"] == "monthly", "symbol"])
+    return f"<b>{len(both)} of these {len(symbols)} stocks are also in the Surge portfolio</b>, so expect the two to rise and fall together."
+
+
 def page_buy_portfolio() -> None:
     heading("BUY portfolio", f"An experiment beside Surge: 20 stocks from this site's BUY list, each kept until its RS falls below {buy_list.SELL_RS}. Followed live from the {BUYS_SINCE} close. No real money.")
     data = buy_list.load()
@@ -1447,7 +1456,7 @@ def page_buy_portfolio() -> None:
         section(f"Initial holdings: {buy_list.SIZE} stocks")
         write(ui.table([("Stock", False), ("Weight", True), ("RS on 28 Dec", True)],
                        [[ui.symbol_cell(s, COMPANY.get(s)), "5%", f"<b>{r:.0f}</b>"] for s, r in first["rs"].head(buy_list.SIZE).items()], "Initial holdings"))
-        note(f"The 20 with the highest RS of the {len(first)} BUY stocks at the 28 Dec 2026 close.")
+        note(f"The 20 with the highest RS of the {len(first)} BUY stocks at the 28 Dec 2026 close. " + shared_with_surge(list(first.index[:buy_list.SIZE])))
     else:
         now = track.iloc[-1]
         colours = {buy_list.BOOK: charts.SERIES[0], "all": charts.INK, "nifty500": charts.SERIES[2]}
@@ -1465,6 +1474,7 @@ def page_buy_portfolio() -> None:
             [[ui.symbol_cell(r.symbol, COMPANY.get(r.symbol)), fmt_date(r.bought), f"{r.value / now[buy_list.BOOK] * 100:.1f}%", percent((r.value / r.amount - 1) * 100),
               fmt_rs(rs.get(r.symbol))] for r in mine.itertuples()],
             "Current holdings", hide=(1,), help=("", "", "Share of the portfolio's value", "Since it was bought, before costs", f"Sold if below {buy_list.SELL_RS} at the week's last close")))
+        note(shared_with_surge(list(mine["symbol"])))
         done = trades.sort_values("sold", ascending=False)
         if len(done):
             section(f"Closed trades: {len(done)}, win rate {(done['gain'] > 0).mean() * 100:.0f}%")

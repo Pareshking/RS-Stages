@@ -145,7 +145,7 @@ def test_the_page_before_the_first_purchase(monkeypatch):
     data = b.load() | {"holdings": held, "trades": trades, "track": track}
     monkeypatch.setattr(b, "load", lambda: data)
     page = words(_open("BUY portfolio"))
-    assert "Starts at the close on 29 Dec 2026" in page and "Initial holdings: 20 stocks" in page and "SIGMAADV" in page and ">Main</span></h1>" not in page
+    assert "Starts at the close on 29 Dec 2026" in page and "Initial holdings: 20 stocks" in page and "SIGMAADV" in page and "stocks are also in the Surge portfolio" in page and ">Main</span></h1>" not in page
 
 
 @pytest.fixture
