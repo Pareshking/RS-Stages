@@ -3,9 +3,12 @@
 The owner, 29 Dec 2026: keep track of the redesign of the Paresh site, which is made with a group of experts, so this site can learn from it.
 Read this before changing how a page here looks. The latest state is in the Paresh repository; this file says what to look for and what was decided for this site.
 
-## Where it stands (29 Dec 2026)
+## Where it stands (30 Dec 2026, 3:20 AM IST)
 
-- The Dashboard went through designs A, B and C. Design D is being tested and is not in the Paresh repository's main branch yet.
+- **The Dashboard is final: Design D** (owner, 29 Dec: "Dashboard final"). Twelve model judges all preferred it to A. No real readers were asked, and before its phone repairs D scored below A on a phone.
+- Also final: Market, Portfolio and Actions. Waiting for the owner: Indices, Sectors, the stock page's table and the Screener's mix. The other pages are earlier in the same steps.
+- None of it is in the Paresh main branch or on its live site yet. It is on the branch `claude/amazing-hopper-kwcpmz`: `docs/PAGE_MOVES.md` has the state of every page;
+  `docs/archive/S350_PANEL_2026-12-28/design_d/dashboard.html` opens by itself, and `notes.md` beside it lists the repairs.
 - Of the current Dashboard's 39 items the owner approved: 22 stay, 16 move to other pages, 1 goes. Nothing leaves until its new place is live.
 - The other pages follow in the same way.
 
@@ -31,8 +34,16 @@ The terms in `docs/UI_SPEC.md` stand, and so does the rule that Surge's formula 
 |---|---|
 | Surge near the top of Today: return against the Nifty 500, next review date | Waiting for the owner; does not depend on Design D |
 | How close each Surge stock is to being sold, without giving the formula away | Waiting for the owner; does not depend on Design D |
-| "How unusual is this?" beside market breadth, from its own history | After Design D is approved |
-| "How to read it" under each chart | After Design D is approved |
-| Headings that state the finding, with the figure in them | After Design D is approved |
+| "How unusual is this?" beside market breadth, from its own history | Can start: Design D is final. Preview first |
+| "How to read it" under each chart | Can start: Design D is final. Preview first |
+| Headings that state the finding, with the figure in them | Can start: Design D is final. Preview first |
 
-When Design D is approved: compare each page here with it, update this file, and show the owner a preview before building.
+## What Design D does that this site can take
+
+- The first screen answers the question in one sentence, then a small table against the Nifty 500, one line on how sure that is, and the next dates. "That is today. You can stop here."
+- Every chart's heading says what it shows, with the figure in it. "Figures" and longer notes open on a touch.
+- One colour for the list and one for the market, on every chart.
+
+Not to take: its length (19 to 20 phone screens).
+
+Next: compare each page here with it and show the owner a preview before building. Nothing is built without a yes.
