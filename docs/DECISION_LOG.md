@@ -806,3 +806,8 @@ The owner asked for a paper portfolio of the BUY list with the exit that passed 
 is below 50. RS 70 stayed out: with every BUY stock held it was about a point a year better at 0.15% a side and equal at 0.5%, worse on 1999-2009, and it trades a third more; with 20 stocks it did worse.
 The live code run on old prices gives 26.9% a year from 29 Oct 2021 with a 34% max drawdown, against 12.8% for every stock and 30.6% for Surge. Taking BUY stocks in random order gave 16% to 26% in eight tries, so much of the
 gap can be luck. 15 of its first 20 stocks are also in Surge and the two moved alike in the backtest (monthly correlation 0.90), so it is no independent confirmation of Surge. The first list was committed on 29 Dec 2026 before the market opened and is bought at that day's close, a day after the other portfolios. Its own files and its own step in the daily job keep Surge's record untouched.
+
+### D-2.7.1 — The BUY portfolio keeps one selling rule, RS below 50
+
+The owner asked for a worst rank held, a limit on the distance from the 52-week high, or a moving average, tested first. Of 30 rules, a worst rank held of 60 was best on 2010-2020 and then lost to today's rule in all 25 runs on the Total Market
+since 2021. No rule passed (docs/research/BUY_EXIT_TEST_RESULTS_2026-12-29.md). Selling 20% below the high kept the return with smaller falls, but 18% and 22% did not on the Total Market, so it was not adopted. The site is unchanged.
