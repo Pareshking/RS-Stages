@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
+from rs_stages import buy_list
 from rs_stages import climb as c
 from rs_stages import live_test as lt
 from rs_stages import record as r
@@ -133,11 +134,18 @@ def open_record(book, **more):
     return at
 
 
+def buys_not_started(monkeypatch):
+    """The BUY portfolio as it was before its first purchase, whatever the saved files hold today."""
+    kept = buy_list.load()
+    monkeypatch.setattr(buy_list, "load", lambda: kept | {"track": kept["track"].iloc[:1]})
+
+
 @pytest.fixture
 def not_started(monkeypatch):
     data, picks = c.load(), lt.load()[0]
     monkeypatch.setattr(c, "load", lambda: data | {"track": data["track"].iloc[:1], "diary": None})
     monkeypatch.setattr(lt, "load", lambda: (picks, None, None))
+    buys_not_started(monkeypatch)
 
 
 def test_every_past_test_starts_on_the_same_day():
@@ -206,6 +214,7 @@ def started(monkeypatch):
     lists = lt.track(g, universe, picks, pd.Series(100.0, days))
     monkeypatch.setattr(c, "load", lambda: data)
     monkeypatch.setattr(lt, "load", lambda: (picks, lists, g.iloc[-1]))
+    buys_not_started(monkeypatch)
 
 
 def test_the_page_once_the_record_has_begun(started):
