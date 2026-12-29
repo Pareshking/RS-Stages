@@ -794,3 +794,8 @@ The owner asked for a filter of stocks that meet Weinstein's, O'Neil's and Miner
 
 The owner asked for the three authors to be tested again without their shared rules, mainly after 2020. Each kept one job: Weinstein the trend, O'Neil strength and the breakout, Minervini the contracting base. It beat
 the average stock but not BUY, and 2023 made much of it (docs/research/NO_OVERLAP_TEST_RESULTS_2026-12-29.md). The site is unchanged.
+
+### D-2.6.8 — Exits on weekly bars: RS under 50 for BUY, nothing for the three authors
+
+The owner asked for weekly data and clear exits. Of 17 exits, "sell when weekly RS falls under 50" was chosen on 2010-2020 for every list. On later years it passed for BUY and failed for the three-author lists. Holding six months to
+a year did about as well, and tight stops did worse (docs/research/WEEKLY_EXIT_TEST_RESULTS_2026-12-29.md). The site is unchanged.
