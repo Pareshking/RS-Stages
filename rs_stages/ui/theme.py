@@ -174,6 +174,19 @@ def signed_color(value: Any) -> str:
     return POSITIVE if value > 0 else NEGATIVE
 
 
+# --- address ----------------------------------------------------------------
+# Streamlit's hosting shows the app in a frame and adds every change of page to the browser's history twice: once for the frame and once
+# for the page around it, so Back needed two presses. It also misses links followed inside the frame. Both are on our own address, so the
+# outer page is told to rewrite its address instead of adding to the history, and to copy the frame's. Run on its own the app has no frame.
+ADDRESS_JS = """<script>
+(() => { try {
+  const outer = window.parent;
+  if (outer === window) return;
+  outer.history.pushState = outer.history.replaceState;
+  outer.history.replaceState(outer.history.state, "", outer.location.pathname + window.location.search);
+} catch (e) {} })();
+</script>"""
+
 # --- stylesheet -------------------------------------------------------------
 # White canvas, per docs/LOCKED_SPEC.md section 14.
 CSS = """
@@ -187,7 +200,7 @@ CSS = """
 /* --- streamlit chrome --------------------------------------------------- */
 .stApp{background:#fff;color:var(--ink);-webkit-font-smoothing:antialiased}
 .block-container{max-width:1240px;padding:0 24px 40px}
-[data-testid="stSidebar"],[data-testid="stToolbar"],header[data-testid="stHeader"],[data-testid="stDecoration"]{display:none}
+.st-key-address,[data-testid="stSidebar"],[data-testid="stToolbar"],header[data-testid="stHeader"],[data-testid="stDecoration"]{display:none}
 [data-testid="stMarkdownContainer"] a,[data-testid="stMarkdownContainer"] a:visited{color:inherit !important;text-decoration:none !important}
 [data-testid="stMarkdownContainer"] a:hover .sym,[data-testid="stMarkdownContainer"] a.ws-more:hover,[data-testid="stMarkdownContainer"] a.ws-name:hover{text-decoration:underline !important;text-underline-offset:3px}
 a:focus-visible,summary:focus-visible,button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--ink) !important;outline-offset:2px;border-radius:4px}

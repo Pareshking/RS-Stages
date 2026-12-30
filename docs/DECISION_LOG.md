@@ -816,3 +816,11 @@ since 2021. No rule passed (docs/research/BUY_EXIT_TEST_RESULTS_2026-12-29.md). 
 
 The owner asked for Surge's cash rule to be tested on the BUY portfolio: half in cash while the Nifty 500 is below its 200-day average. On the Total Market since 2021 it cost about 7 points a year for a max drawdown 3 points smaller, and always keeping
 11% in cash did better. It helped only in 1999-2009 (docs/research/BUY_CASH_TEST_RESULTS_2026-12-29.md). A limit of 25% below the 52-week high, also asked for, had already failed in D-2.7.1. The site is unchanged.
+
+### D-2.7.3 — The faults of the 29 Dec 2026 audit, fixed
+
+The owner asked for all of them. (1) A holding that only changed its symbol was sold as if it had left the index; the three daily jobs now follow Paresh's list of renames. A symbol the index file changes before that list does is still sold.
+(2) The backtests of Surge and BUY put their benchmark, every stock in equal amounts, back to equal each month; the live records buy it once. Both now buy it once: 15.5% a year since 29 Oct 2021 instead of 12.8%, so BUY leads it by about 12 points
+a year and Surge by 15. No portfolio's own figures changed. The figures in D-2.7.0 and in docs/research keep the monthly benchmark. (3) On Streamlit's hosting each change of page went into the browser's history twice and links followed in
+the frame never reached the address; a small script (`theme.ADDRESS_JS`) corrects both. It rewrites how the hosting page keeps its history, so a change at Streamlit could undo it; the site itself would still work. (4) Every backtest ends on 24 Dec 2026,
+where the live record begins. (5) Pages now give the whole rule for "In buy range", VCP and heavy distribution. (6) New listings show the returns they have, and their template score counts only the conditions that can be tested. The labels, RS and stages are unchanged.

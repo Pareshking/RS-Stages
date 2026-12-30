@@ -73,7 +73,7 @@ def test_every_reason_names_the_rule_that_fired():
         (dict(RS_Score=70), "short by 10"),
         (dict(RS_Score=90, Below_50DMA=True), "below its 50-DMA"),
         (dict(RS_Score=90, In_Buy_Range=True), "within 5% of the pivot"),
-        (dict(RS_Score=90), "No recent breakout"),
+        (dict(RS_Score=90), "not in buy range of a fresh breakout"),
     ]
     for fields, expected in cases:
         r = row(**fields)

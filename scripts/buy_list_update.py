@@ -10,7 +10,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rs_stages import buy_list  # noqa: E402
-from rs_stages.prices import closes, index_close  # noqa: E402
+from rs_stages.prices import closes, index_close, renamed  # noqa: E402
 
 UNIVERSE = buy_list.ROOT.parent / "data" / "ind_niftytotalmarket_list.csv"
 HISTORY = 800           # days of prices: RS needs a year, and so may a stock that is due to be sold
@@ -27,6 +27,8 @@ def main(first: bool = False) -> None:
     old = buy_list.load()
     held, trades, track = buy_list.begin() if old["track"] is None else (old["holdings"], old["trades"], old["track"])
     start = old["first"]
+    held = held.assign(symbol=held["symbol"].replace(renamed(held["symbol"], members)))           # a new symbol is not a new company
+    start = None if start is None else start.rename(index=renamed(start.index, members))         # looked up apart: this list keeps the old symbol
     names = sorted({*members, *held["symbol"], *([] if start is None else start.index)} - {buy_list.CASH})
     close = closes(names, min(held["bought"].min(), last) - pd.Timedelta(days=HISTORY), last).drop(columns="NIFTY_500")
     if first:

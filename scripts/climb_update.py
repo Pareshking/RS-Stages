@@ -6,7 +6,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rs_stages import climb  # noqa: E402
-from rs_stages.prices import closes, index_close  # noqa: E402
+from rs_stages.prices import closes, index_close, renamed  # noqa: E402
 
 UNIVERSE = climb.ROOT.parent / "data" / "ind_niftytotalmarket_list.csv"
 
@@ -18,6 +18,7 @@ def main() -> None:
     old = climb.load()
     members = sorted(s for s in pd.read_csv(UNIVERSE)["Symbol"].astype(str) if not s.startswith("DUMMY"))
     held, trades, track = climb.begin() if old["track"] is None else (old["holdings"], old["trades"], old["track"])
+    held = held.assign(symbol=held["symbol"].replace(renamed(held["symbol"], members)))           # a new symbol is not a new company
     owned = set(held["symbol"]) - {climb.CASH, climb.FUND}
     close = closes(sorted(set(members) | owned), min(held["bought"].min(), last) - pd.Timedelta(days=HISTORY), last)
     close = close.drop(columns="NIFTY_500")

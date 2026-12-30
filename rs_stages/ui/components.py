@@ -14,6 +14,7 @@ from typing import Any, Iterable, Sequence
 
 import pandas as pd
 
+from .. import signal_card
 from .theme import (
     DASH,
     NEGATIVE,
@@ -367,7 +368,7 @@ SCREENER_COLUMNS = {
     "contraction": ("Contraction", True, True, "Size of recent price swings against the start of the base. 0.60\u00d7 or less is tight"),
     "dryup": ("Volume dry-up", True, True, "Last 10 sessions against the 50 before. 0.80\u00d7 or less is quiet"),
     "pivot": ("To pivot", True, False, "Distance up to the pivot, the highest high of the last 50 sessions"),
-    "template": ("Trend template", True, True, "Minervini's trend template: conditions met out of 8"),
+    "template": ("Trend template", True, True, "Minervini's trend template: conditions met out of 8, or fewer for a stock too new to be tested on all"),
     "readiness": ("Readiness", False, False, "Stage 1 stocks only: conditions met out of 5"),
     "place": ("RS rank", True, False, "Rank by RS among stocks near their 52-week high"),
     "action": ("Action", False, False, "The label the rules give. See Guide"),
@@ -455,7 +456,8 @@ def _cell(key: str, row: pd.Series, trend: Sequence[float] | None, day: Any) -> 
     if key == "pivot":
         return _toned("Above", "up") if value < 0 else _toned(f"+{value:.1f}%", "up" if value <= 3.0 else "")
     if key == "template":
-        return _toned(f"{int(value)}/8", "up" if value == 8 else "")
+        known = sum(signal_card.answer(row, f) is not None for f in signal_card.NEEDS if f.startswith("TT"))
+        return _toned(f"{int(value)}/{known}", "up" if value == 8 else "")
     if key == "evidence":
         return _marks(int(value), len(SETUP_CONDITIONS), "Setup conditions met")
     if key == "readiness":

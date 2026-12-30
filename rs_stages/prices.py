@@ -11,6 +11,7 @@ import io
 import json
 import time
 import urllib.request
+from collections.abc import Iterable
 
 import numpy as np
 import pandas as pd
@@ -110,13 +111,8 @@ def as_printed(days: pd.DatetimeIndex) -> pd.DataFrame:
     return rows[rows["date"].isin(days) & rows["series"].isin(list(SERIES))]
 
 
-def histories(symbols: list[str], start: pd.Timestamp, end: pd.Timestamp) -> dict[str, pd.DataFrame]:
-    """Close, High, Low and Volume by session for each symbol that has any, from `start` up to but not including `end`."""
-    last = pd.Timestamp(end) - pd.Timedelta(days=1)
-    yesterday = (pd.Timestamp.now(tz="Asia/Kolkata") - pd.Timedelta(days=1)).tz_localize(None).normalize()
-    adjusted = pd.read_parquet(fetch(NSE)).loc[pd.Timestamp(start):last]
-    check_fresh(None if adjusted.empty else adjusted.index[-1], min(yesterday, last))
-    adjusted = adjusted[[s for s in symbols if s in adjusted]]
+def renames() -> dict[str, str]:
+    """Every symbol NSE has retired, with the one that company has now."""
     joined = json.load(fetch(REPORT))["renames_landed"]
 
     def today(symbol: str) -> str:
@@ -124,8 +120,27 @@ def histories(symbols: list[str], start: pd.Timestamp, end: pd.Timestamp) -> dic
             symbol = joined.get(symbol, symbol)
         return symbol
 
+    return {s: today(s) for s in joined}
+
+
+def renamed(symbols: Iterable[str], members: Iterable[str] = ()) -> dict[str, str]:
+    """{old: new} for the `symbols` whose company has a new symbol. A symbol still in the index (`members`) keeps its name, and so does one
+    whose new symbol is already among `symbols`: two holdings must not become one."""
+    symbols, now = set(symbols), renames()
+    new = {s: now[s] for s in sorted(symbols - set(members)) if now.get(s, s) != s and now[s] not in symbols}
+    return {s: n for s, n in new.items() if list(new.values()).count(n) == 1}
+
+
+def histories(symbols: list[str], start: pd.Timestamp, end: pd.Timestamp) -> dict[str, pd.DataFrame]:
+    """Close, High, Low and Volume by session for each symbol that has any, from `start` up to but not including `end`."""
+    last = pd.Timestamp(end) - pd.Timedelta(days=1)
+    yesterday = (pd.Timestamp.now(tz="Asia/Kolkata") - pd.Timedelta(days=1)).tz_localize(None).normalize()
+    adjusted = pd.read_parquet(fetch(NSE)).loc[pd.Timestamp(start):last]
+    check_fresh(None if adjusted.empty else adjusted.index[-1], min(yesterday, last))
+    adjusted = adjusted[[s for s in symbols if s in adjusted]]
+    now = renames()
     rows = as_printed(adjusted.index)
-    rows["name"] = rows["symbol"].map({s: today(s) for s in rows["symbol"].unique()})
+    rows["name"] = rows["symbol"].map({s: now.get(s, s) for s in rows["symbol"].unique()})
     # On a day both symbols traded, today's own row is the one to use.
     rows = rows.assign(rank=rows["series"].map(SERIES), other=rows["name"] != rows["symbol"]).sort_values(["other", "rank"], kind="stable")
     rows = rows[rows["name"].isin(adjusted.columns)].drop_duplicates(["date", "name"])
@@ -171,7 +186,8 @@ def fill_from_nse(close: pd.DataFrame, symbols: list[str], since: pd.Timestamp) 
     short = [s for s in symbols if s not in close or close.loc[days, s].isna().any()]
     if not short or not len(days):
         return close
-    rows = as_printed(days)
+    rows, now = as_printed(days), renames()
+    rows["symbol"] = [s if s in short else now.get(s, s) for s in rows["symbol"]]            # days printed under an old symbol
     rows = rows[rows["symbol"].isin(short)]
     rows = rows.assign(rank=rows["series"].map(SERIES)).sort_values("rank", kind="stable").drop_duplicates(["date", "symbol"])
     printed = rows.pivot(index="date", columns="symbol", values="close").reindex(days).astype(float)

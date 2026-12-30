@@ -60,6 +60,7 @@ def test_stocks_left_out_of_the_price_files_use_nse(monkeypatch):
     rows = [(d, "EQ", s, v) for s, vs in {"STOPPED": [100, 110, 55], "ABSENT": [50, nan, 60], "HALTED": [70, nan, 80], "FULL": [7, 7, 7]}.items()
             for d, v in zip(days[1:], vs) if v == v] + [(days[1], "BE", "ABSENT", 999.0)]
     monkeypatch.setattr(prices, "as_printed", lambda d: pd.DataFrame(rows, columns=["date", "series", "symbol", "close"]))
+    monkeypatch.setattr(prices, "renames", dict)
     got = prices.fill_from_nse(close, ["FULL", "STOPPED", "HALTED", "ABSENT", "UNKNOWN"], days[1])
     pd.testing.assert_frame_equal(got[["FULL", "HALTED"]], close[["FULL", "HALTED"]])       # no price on the halted day at NSE either
     assert (got["STOPPED"] / 100).tolist()[1:] == pytest.approx([1, 1.1, 1.1])              # half the price overnight is a split

@@ -101,7 +101,7 @@ def _analyze_symbol(
         row["Close"] = float("nan")
 
     try:
-        returns = rs_returns(close, t)
+        returns = rs_returns(close, t, partial=True)      # one missing month leaves RS empty, not the others
         row.update({f"R{m}M": returns[m] for m in returns})
         row["RS_Blend"] = rs_blend(returns)
     except (ValueError, KeyError):

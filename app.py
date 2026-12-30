@@ -345,7 +345,7 @@ BETTER = (
 WORSE = (
     ("Left Stage 2 — Advancing", "left Stage 2 (no longer advancing)"),
     ("Entered Stage 4 — Declining", "entered Stage 4 (declining)"),
-    ("New distribution warning", "show distribution (heavy selling)"),
+    ("New distribution warning", "show distribution (selling)"),
     ("Lost the 10-week MA", "fell below the 10-week MA"),
 )
 
@@ -627,7 +627,7 @@ def page_market() -> None:
     cards += [
         ui.stat_card("Near a 52-week high", f"{BREADTH['near_52w_high']:,}", note="within 3% of it"),
         ui.stat_card("Breakouts today", f"{BREADTH['breakout']:,}", note="Stage 2, on heavy volume"),
-        ui.stat_card("Distribution", f"{BREADTH['distribution']:,}", note="heavy selling: up/down volume below 0.7"),
+        ui.stat_card("Distribution", f"{BREADTH['distribution']:,}", note="selling: up/down volume below 0.7"),
     ]
     write(ui.stat_row(cards))
     section("Stages")
@@ -844,14 +844,14 @@ def _all_numbers(row: pd.Series) -> str:
         ui.evidence_card("Volume", [
             ("Relative volume", fmt_ratio(row.get("Volume_Ratio")), "Last session against the average of the 50 before."),
             ("Weekly relative volume", fmt_ratio(row.get("Volume_Ratio_4W")), "Last five sessions against a usual week. Weinstein wants 2×."),
-            ("Up/down volume", fmt_ratio(row.get("U_D")), "Volume on rising days over volume on falling days, 50 sessions. Below 0.7 is heavy selling."),
+            ("Up/down volume", fmt_ratio(row.get("U_D")), "Volume on rising days over volume on falling days, 50 sessions. Below 0.7 is distribution (selling), below 0.6 heavy."),
             ("Avg daily turnover above ₹5 Cr", ui.state_pill(row.get("Liquid_UI_Filter"), "neutral"), "A filter only. It never changes a rank."),
         ]),
         ui.evidence_card("Breakout", [
             ("Breakout", ui.state_pill(row.get("Breakout"), "good"), "Stage 2, close above the pivot (the high of the 50 sessions before), relative volume above 1.5×."),
             ("Confirmed", ui.state_pill(row.get("Breakout_Confirmed"), "good"), "The breakout, plus up/down volume above 1.3."),
-            ("In buy range", ui.state_pill(row.get("In_Buy_Range"), "good"), "Broke out in the last 10 sessions and is 0 to 5% past the pivot."),
-            ("Breakout pivot", fmt_price(row.get("Breakout_Pivot")), "The price it broke out from, within the last 10 sessions."),
+            ("In buy range", ui.state_pill(row.get("In_Buy_Range"), "good"), "0 to 5% past the pivot of a fresh breakout: one in the last 10 sessions, with no other in the 10 before it."),
+            ("Breakout pivot", fmt_price(row.get("Breakout_Pivot")), "The price that fresh breakout started from. Empty without one."),
             ("Within 3% of the 52-week high", ui.state_pill(signal_card.answer(row, "Near_52W_High"), "good"), "Highest price in 52 calendar weeks."),
         ]),
     ]
@@ -861,7 +861,7 @@ def _all_numbers(row: pd.Series) -> str:
             ("Contraction", fmt_ratio(row.get("Contraction_Ratio")), "Recent swings against the start of the 50-session base. 0.60× or less is tight."),
             ("Volume dry-up", fmt_ratio(row.get("Volume_DryUp")), "Last 10 sessions against the 50 before. 0.80× or less is quiet."),
             ("Tighter steps", fmt_number(row.get("VCP_Contractions"), 0), "Out of 4."),
-            ("VCP", ui.state_pill(row.get("VCP_Setup"), "good"), "All of the above together. Not a decision rule."),
+            ("VCP", ui.state_pill(row.get("VCP_Setup"), "good"), "All of the above (at least 2 tighter steps), in Stage 2, with a base no deeper than 35%. Not a decision rule."),
             ("Pivot", fmt_price(row.get("VCP_Pivot")), "Highest high of the 50 sessions before the last."),
             ("To pivot", "Above it" if to_pivot < 0 else fmt_pct(to_pivot), "How far the price has to rise."),
             ("ATR (14-day)", fmt_pct(row.get("ATR_Pct"), signed=False), "Average true range: the usual daily move, as a % of the price."),
@@ -1154,6 +1154,14 @@ def standings(mine: pd.DataFrame, lists: pd.DataFrame, buys: pd.DataFrame, kind:
     write(ui.table([("Portfolio", False), *columns, ("Max drawdown", True)], rows, "All paper portfolios", hide=hidden, help=help))
 
 
+def _keep_choice(key: str, param: str) -> None:
+    """A tapped choice goes into the address. Tapping the chosen one again changes nothing."""
+    if state[key] is None:
+        state[key] = state["_" + key]
+    else:
+        st.query_params[param] = state[key]
+
+
 def page_track_record() -> None:
     kept = records()
     started = any(len(t) > 1 for t in kept[LIVE])
@@ -1163,7 +1171,9 @@ def page_track_record() -> None:
     state.setdefault("record_kind", usual)
     write('<div style="height:8px"></div>')
     span = next((f", {t.index[0]:%b %Y} to {t.index[-1]:%b %Y}" for t in kept[PAST] if len(t)), "")
-    kind = st.segmented_control("Record", [LIVE, PAST], key="record_kind", format_func=lambda k: f"Live, since {SINCE}" if k == LIVE else f"Backtest{span}") or usual
+    kind = st.segmented_control("Record", [LIVE, PAST], key="record_kind", on_change=_keep_choice, args=("record_kind", "record"),
+                                format_func=lambda k: f"Live, since {SINCE}" if k == LIVE else f"Backtest{span}") or usual
+    state["_record_kind"] = kind
     if any(len(t) > 1 for t in kept[kind]):
         standings(*kept[kind], kind)
         if kind == PAST:
@@ -1176,7 +1186,9 @@ def page_track_record() -> None:
     write('<div style="height:18px"></div>')
     state.setdefault("record_book", MAIN)
     left, right = st.columns([9, 2], vertical_alignment="bottom")
-    book = left.segmented_control("Portfolio", list(BOOKS), key="record_book", format_func=lambda k: f"{k} · main" if k == MAIN else SHORT.get(k, k)) or MAIN
+    book = left.segmented_control("Portfolio", list(BOOKS), key="record_book", on_change=_keep_choice, args=("record_book", "list"),
+                                  format_func=lambda k: f"{k} · main" if k == MAIN else SHORT.get(k, k)) or MAIN
+    state["_record_book"] = book
     against = right.selectbox("Benchmark", [TRI, ALL, N500], key="record_against", help="TRI is the Total Return Index: dividends are reinvested. “Nifty 500” is the price return index, "
                               "without dividends. The equal-weight universe is all the stocks the portfolio could have picked, in equal amounts.")
     track, past = kept[kind][group(book)], kept[PAST][group(book)]
@@ -1243,6 +1255,9 @@ def _record_detail(track: pd.DataFrame, book: str, against: str, kind: str, past
     write(ui.table([("Period", False), (short, True), (against, True), ("Excess return (pp)", True), ("Growth of ₹100", True)],
                    [[period_name(d, frequency, last), percent(r[book]), percent(r[against]), excess(r[book] - r[against]), f"{value[d]:,.1f}"] for d, r in shown.head(24).iterrows()],
                    f"{frequency} returns", hide=(4,)))
+    bought = next(iter(track.index[1:2]), None)
+    if kind == LIVE and frequency == "Daily" and book not in live_test.RULES and bought in shown.index[:24]:
+        note(f"On {fmt_date(bought)} the portfolio bought at the close, so it shows only its trading costs and the Nifty 500 counts as 0% that day.")
     if len(shown) > 24:
         note(f"The latest 24 of {len(shown):,}. The file has them all.")
     out = table[[book, against]].assign(**{"Excess return (pp)": over, "Growth of 100": value}).rename(columns={book: short}).round(3)
@@ -1517,7 +1532,7 @@ PERFORMANCE_TERMS = (
     ("Growth of ₹100", "What ₹100 put in on the first day is worth."),
     ("Benchmark", "What a portfolio is measured against."),
     ("Nifty 500 TRI", "The Total Return Index, with dividends reinvested. The plain Nifty 500 is the price return index, without dividends."),
-    ("Equal-weight universe", "Every stock a portfolio could have picked, held in equal amounts. For Surge that is the Nifty Total Market."),
+    ("Equal-weight universe", "Every stock a portfolio could have picked, bought in equal amounts on the first day and not rebalanced. For Surge that is the Nifty Total Market. For S1 to S6 it is chosen again once a year."),
     ("Excess return", "The portfolio's return minus the benchmark's, in percentage points (pp). Some sites call it active return. It is not adjusted for risk, so it is not alpha."),
     ("Drawdown", "How far the value is below its highest point so far. Max drawdown is the deepest one."),
     ("Volatility", "How widely returns swing, as a yearly figure (annualised standard deviation)."),
@@ -1725,3 +1740,5 @@ PAGES = {
 }
 PAGES[VIEW]()
 write(theme.FOOTER)
+with st.container(key="address"):
+    st.html(theme.ADDRESS_JS, unsafe_allow_javascript=True)
