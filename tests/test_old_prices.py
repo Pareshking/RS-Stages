@@ -2,7 +2,7 @@
 import pandas as pd
 import pytest
 
-from rs_stages import prices
+from rs_stages import buy_list, climb, prices
 from tests.test_app_interactions import _app, _markdown
 
 WARNING = "last updated for the close on"
@@ -32,6 +32,10 @@ def test_the_page_shows_the_date_of_its_prices(view):
 
 @pytest.mark.parametrize("view", ["Dashboard", "Screener", "Setups", "Stock", "Surge", "Surge portfolio", "BUY portfolio", "Track record"])
 def test_every_page_warns_once_when_its_prices_are_old(view, monkeypatch):
+    for module in (climb, buy_list):                    # as if the portfolios had started, whatever the saved files hold today
+        data = module.load() | dict(zip(("holdings", "trades", "track"), module.begin()))
+        data["first"] = climb.load()["scores"] if module is climb else climb.load()["scores"].set_index("symbol").assign(rs=90.0, buy=True)
+        monkeypatch.setattr(module, "load", lambda data=data: data)
     monkeypatch.setattr(prices, "is_old", lambda newest: True)
     assert _markdown(_app(view)).count(WARNING) == 1
     monkeypatch.setattr(prices, "is_old", lambda newest: False)

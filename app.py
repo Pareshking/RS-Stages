@@ -425,9 +425,9 @@ def page_dashboard() -> None:
 def portfolio_line() -> str:
     track, live = climb.load()["track"], live_test.load()[1]
     if track is None or len(track) < 2:
-        return "The Surge portfolio and the six Live test lists start at the close on 28 Dec 2026. No real money is involved."
+        return "The Surge portfolio and the six Live test lists start at the close on 31 Dec 2026. No real money is involved."
     now = track.iloc[-1]
-    text = (f"<b>Surge portfolio {now['monthly'] - 100:+.1f}%</b> since 28 Dec 2026, against {now['all'] - 100:+.1f}% for the equal-weight universe "
+    text = (f"<b>Surge portfolio {now['monthly'] - 100:+.1f}%</b> since 31 Dec 2026, against {now['all'] - 100:+.1f}% for the equal-weight universe "
             f"and {now['nifty500'] - 100:+.1f}% for the Nifty 500 (price return).")
     if live is not None and len(live) > 1:
         beating = sum(live.iloc[-1][k] > live.iloc[-1]["universe"] for k in live_test.RULES)
@@ -1026,14 +1026,14 @@ def percent(value: float) -> str:
 
 
 def page_live_test() -> None:
-    heading("Live test", "Six stock lists fixed on 28 Dec 2026 and followed on paper for a year, to see whether good backtests were skill or luck.")
+    heading("Live test", "Six stock lists fixed on 24 Dec 2026 and followed on paper through 2027, to see whether good backtests were skill or luck.")
     picks, track, grown = live_test.load()
     started = track is not None and not track.empty
     if started:
         warn_if_old(track.index[-1], "portfolio values")
     colours = dict(zip(live_test.RULES, charts.SERIES))
     if not started:
-        write(ui.missing_notice("Starts at the close on 28 Dec 2026", "The lists below are fixed. Results appear the next morning."))
+        write(ui.missing_notice("Starts at the close on 31 Dec 2026", "The lists below are fixed. Results appear the next morning."))
     else:
         now = track.iloc[-1]
         write(ui.table(
@@ -1042,7 +1042,7 @@ def page_live_test() -> None:
              for k, (name, _) in live_test.RULES.items()]
             + [["Equal-weight universe (1,042 eligible stocks)", percent(now["universe"] - 100), ""],
                ["Nifty 500 (price return)", percent(now["nifty500"] - 100), ""]],
-            "Live test results", help=("", "Return from the close on 28 Dec 2026", "How many of 100 portfolios of the same size, picked at random, it beats"),
+            "Live test results", help=("", "Return from the close on 31 Dec 2026", "How many of 100 portfolios of the same size, picked at random, it beats"),
         ))
         note(f'<div style="margin-top:10px">As of {fmt_date(track.index[-1])}, day {len(track) - 1}. The middle 90 of 100 random 20-stock portfolios: '
              f'{now["random_5"] - 100:+.1f}% to {now["random_95"] - 100:+.1f}%. Lists are after buying and selling costs, so they start slightly below zero.</div>')
@@ -1058,7 +1058,7 @@ def page_live_test() -> None:
             note(f'<div style="margin-bottom:8px">{ui.esc(rule)}</div>')
             write(ui.pill_row(items))
     note("S1 to S5 are the best of 3,886 rules tried, so some of their backtested return is certainly luck. S6 comes from a published paper. Each list is bought "
-         "equally at the 28 Dec 2026 close and held unchanged to 31 Dec 2027. The lists share several stocks, so they will move together. Beating 95 of 100 random "
+         "equally at the 31 Dec 2026 close and held unchanged to 31 Dec 2027. The lists share several stocks, so they will move together. Beating 95 of 100 random "
          "portfolios at the end would be encouraging, not proof: with six rules, one can get there by luck about one time in four.")
 
 
@@ -1066,8 +1066,7 @@ def page_live_test() -> None:
 ALL, N500, TRI = "Equal-weight universe", "Nifty 500", "Nifty 500 TRI"
 OTHER = {ALL: "the equal-weight universe", N500: "the Nifty 500 (price return)", TRI: "the Nifty 500 TRI"}
 LIVE, PAST = "live", "past"
-SINCE = "28 Dec 2026"
-BUYS_SINCE = "29 Dec 2026"          # a day after the others: its list was fixed at their first close
+SINCE = "31 Dec 2026"
 
 
 TRI_FILE = pathlib.Path(__file__).resolve().parent / "data" / "nifty500_tri.csv"
@@ -1142,7 +1141,7 @@ def standings(mine: pd.DataFrame, lists: pd.DataFrame, buys: pd.DataFrame, kind:
 
     def portfolios(frame: pd.DataFrame, keys) -> list[list[str]]:
         link = lambda k: ui.query_href(view="Track record", list=k, record=kind)  # noqa: E731
-        return [line(frame, k, f'<a target="_self" href="{link(k)}"><b>{ui.esc(book_title(k))}</b></a>' + (f" {ui.tag('Main')}" if k == MAIN else f" (from {BUYS_SINCE})" if k == BUYS and kind == LIVE else ""), ALL)
+        return [line(frame, k, f'<a target="_self" href="{link(k)}"><b>{ui.esc(book_title(k))}</b></a>' + (f" {ui.tag('Main')}" if k == MAIN else ""), ALL)
                 for k in keys] if len(frame) > 1 else []
 
     sizes = (" (750 stocks)", " (1,042 stocks)") if kind == LIVE else ("", "")          # in the past the number changed from year to year
@@ -1193,7 +1192,7 @@ def page_track_record() -> None:
                               "without dividends. The equal-weight universe is all the stocks the portfolio could have picked, in equal amounts.")
     track, past = kept[kind][group(book)], kept[PAST][group(book)]
     if len(track) < 2:
-        write(ui.missing_notice(f"{book_title(book)}: nothing recorded yet", f"The live record starts at the close on {BUYS_SINCE if book == BUYS else SINCE}. Each day's value is then saved overnight and never changed. "
+        write(ui.missing_notice(f"{book_title(book)}: nothing recorded yet", f"The live record starts at the close on {SINCE}. Each day's value is then saved overnight and never changed. "
                                 "Until then, choose the backtest above.") if kind == LIVE else ui.missing_notice(f"{book_title(book)}: no backtest", "Its file is missing."))
         return
     track = track[[book, ALL, N500, TRI]]
@@ -1208,7 +1207,7 @@ def page_track_record() -> None:
 def _record_detail(track: pd.DataFrame, book: str, against: str, kind: str, past: pd.DataFrame | None) -> None:
     got, last, total = record.summary(track), track.index[-1], track.iloc[-1] - 100
     days = len(track) - 1
-    since = (BUYS_SINCE if book == BUYS else SINCE) if kind == LIVE else fmt_date(track.index[0])
+    since = SINCE if kind == LIVE else fmt_date(track.index[0])
     name, short, other = book_title(book), SHORT.get(book, book), OTHER[against]
     section(f"{name}: {total[book]:+.1f}% since {since}", "What the terms mean", "?view=Methodology")
     role = "The main portfolio." if book == MAIN else "An experiment, for comparison only."
@@ -1283,7 +1282,7 @@ def _record_detail(track: pd.DataFrame, book: str, against: str, kind: str, past
     _record_stocks(book)
     section("How it is recorded")
     note("The morning after each trading day, that day's values are added to files in this site's repository. A recorded day is never changed, and the file history shows "
-         "when each one was added. Prices are NSE closes adjusted for splits, or Screener's for a few small stocks. Ordinary dividends are left out everywhere except in the Nifty 500 TRI, which NSE publishes with them. S1 to S6 pay for buying and selling on the first day. "
+         "when each one was added. The record starts on 31 Dec 2026: two trial days, 28 and 29 Dec, were dropped when every portfolio moved to the same first day. Prices are NSE closes adjusted for splits, or Screener's for a few small stocks. Ordinary dividends are left out everywhere except in the Nifty 500 TRI, which NSE publishes with them. S1 to S6 pay for buying and selling on the first day. "
          "Every return above is worked out from those values.")
 
 
@@ -1396,19 +1395,27 @@ def page_surge_scores() -> None:
          f"{SURGE_IS} In backtests it did little better than picking the biggest 1-year gains, so read a high score as “strong stock”, not as a safer one.</div>")
 
 
+FIRST_LISTS = "The first stocks are ranked at the close on 30 Dec 2026 and shown here the next morning, before they are bought."
+
+
+def next_rebalance(day: pd.Timestamp) -> str:
+    ranked, traded = climb.next_review(day)
+    return f"ranked at the close on {fmt_date(ranked)}, traded at the close on {fmt_date(traded)}"
+
+
 def page_surge_portfolio() -> None:
-    heading("Surge portfolio", "A paper portfolio of 20 stocks picked by surge score, followed live from the 28 Dec 2026 close. No real money.", "Main")
+    heading("Surge portfolio", "A paper portfolio of 20 stocks picked by surge score, followed live from the 31 Dec 2026 close. No real money.", "Main")
     data = climb.load()
     track, held, trades, table = data["track"], data["holdings"], data["trades"], data["scores"]
     colours = {"monthly": charts.SERIES[0], "weekly": charts.SERIES[1], "all": charts.INK, "nifty500": charts.SERIES[2]}
     names = {"monthly": "Portfolio", "weekly": "Surge weekly rebalance", "all": ALL, "nifty500": N500}
     if track is None or table is None:
-        write(ui.missing_notice("Not started yet", "It appears after the next daily update."))
+        write(ui.missing_notice(f"Starts at the close on {SINCE}", FIRST_LISTS))
         return
     warn_if_old(track.index[-1], "portfolio values")
     if len(track) == 1:
-        write(ui.missing_notice("Starts at the close on 28 Dec 2026", "These are the first 20 stocks, 5% each. Results appear the next morning."))
-        ranked = table.set_index("symbol")
+        write(ui.missing_notice(f"Starts at the close on {SINCE}", "These are the first 20 stocks, 5% each. Results appear the next morning."))
+        ranked = (table if data["first"] is None else data["first"]).set_index("symbol")
         first = climb.choose(ranked, "monthly", set())[1][: climb.SIZE]
         section("Initial holdings: 20 stocks")
         rows = [[ui.symbol_cell(s, COMPANY.get(s)), "5%", f"<b>{ranked.at[s, 'score']:.2f}</b>",
@@ -1423,7 +1430,7 @@ def page_surge_portfolio() -> None:
         section("Growth of ₹100", "Full track record", ui.query_href(view="Track record", list="Surge"))
         draw([{"data": points(track, k), "name": names[k], "color": c, "dashed": k == "all"} for k, c in colours.items()], "climb", 340)
         fall = (track["monthly"] / track["monthly"].cummax() - 1).min() * 100
-        note(f"As of {fmt_date(track.index[-1])}. Max drawdown: {fall:.1f}%. Next rebalance: week ending {fmt_date(climb.next_review(track.index[-1]))}.")
+        note(f"As of {fmt_date(track.index[-1])}. Max drawdown: {fall:.1f}%. Next rebalance: {next_rebalance(track.index[-1])}.")
         mine = held[(held["book"] == "monthly") & (held["symbol"] != climb.CASH)]
         place = {s: i for i, s in enumerate(table["symbol"], start=1)}
         section(f"Current holdings: {len(mine)} stocks")
@@ -1440,38 +1447,42 @@ def page_surge_portfolio() -> None:
                 [[ui.symbol_cell(r.symbol, COMPANY.get(r.symbol)), fmt_date(r.bought), fmt_date(r.sold), percent(r.gain * 100)] for r in done.head(100).itertuples()],
                 "Closed trades", hide=(1,)))
     section("How it works")
-    note("The portfolio holds up to 20 of the strongest Surge stocks in equal amounts when bought. It is rebalanced once a month: stocks that have weakened are sold and "
-         "stronger ones take their place. Results are after trading costs. Prices are adjusted for splits, not dividends.<br><br><b>Backtests.</b> CAGR of about 29% on the Nifty Total Market since Nov 2021, averaged over four choices of rebalance week, with a max drawdown of up to 38% (Track record shows only the week we use), and about 22% on the Nifty 500 "
-         "since 2010 with a max drawdown of 45%, before tax. This rule was picked after seeing that history, so expect less. Judge it on the live record here, against the "
+    note("The portfolio holds up to 20 of the strongest Surge stocks in equal amounts when bought. It is rebalanced once a month: ranked at the close of the second-last trading day and traded at the close of the last. "
+         "Stocks that have weakened are sold and stronger ones take their place. Results are after trading costs. Prices are adjusted for splits, not dividends.<br><br><b>Backtests.</b> CAGR of about 31% on the Nifty Total Market since Nov 2021 with a max drawdown of 32%. Trading on another day of the month gave a CAGR of 23% to 37%, with a max drawdown of up to 42%, so much of the figure is luck. On the Nifty 500 "
+         "since 2010 it was about 23% with a max drawdown of 39%. All before tax. This rule was picked after seeing that history, so expect less. Judge it on the live record here, against the "
          "equal-weight universe.")
 
 
 # --- BUY portfolio ----------------------------------------------------------
 def shared_with_surge(symbols) -> str:
     """How alike the two portfolios are. Without it, two good results would look like two confirmations."""
-    held = climb.load()["holdings"]
-    if held is None:
+    data = climb.load()
+    held, first = data["holdings"], data["first"]
+    mine = set() if held is None else set(held.loc[held["book"] == "monthly", "symbol"]) - {climb.CASH}
+    if not mine and first is not None:                      # ranked, and not bought yet
+        mine = set(climb.choose(first.set_index("symbol"), "monthly", set())[1][:climb.SIZE])
+    if not mine:
         return ""
-    both = set(symbols) & set(held.loc[held["book"] == "monthly", "symbol"])
+    both = set(symbols) & mine
     return f"<b>{len(both)} of these {len(symbols)} stocks are also in the Surge portfolio</b>, so expect the two to rise and fall together."
 
 
 def page_buy_portfolio() -> None:
-    heading("BUY portfolio", f"An experiment beside Surge: 20 stocks from this site's BUY list, each kept until its RS falls below {buy_list.SELL_RS}. Followed live from the {BUYS_SINCE} close. No real money.")
+    heading("BUY portfolio", f"An experiment beside Surge: 20 stocks from this site's BUY list, each kept until its RS falls below {buy_list.SELL_RS}. Followed live from the {SINCE} close. No real money.")
     data = buy_list.load()
     track, held, trades = data["track"], data["holdings"], data["trades"]
     if track is None:
-        write(ui.missing_notice("Not started yet", "It appears after the next daily update."))
+        write(ui.missing_notice(f"Starts at the close on {SINCE}", FIRST_LISTS))
         return
     warn_if_old(track.index[-1], "portfolio values")
     rs = DATA.set_index("Symbol")["RS_Score"]
     if len(track) == 1:
-        write(ui.missing_notice(f"Starts at the close on {BUYS_SINCE}", "These are the first 20 stocks, 5% each. Results appear the next morning."))
+        write(ui.missing_notice(f"Starts at the close on {SINCE}", "These are the first 20 stocks, 5% each. Results appear the next morning."))
         first = data["first"][data["first"]["buy"]]
         section(f"Initial holdings: {buy_list.SIZE} stocks")
-        write(ui.table([("Stock", False), ("Weight", True), ("RS on 28 Dec", True)],
+        write(ui.table([("Stock", False), ("Weight", True), ("RS on 30 Dec", True)],
                        [[ui.symbol_cell(s, COMPANY.get(s)), "5%", f"<b>{r:.0f}</b>"] for s, r in first["rs"].head(buy_list.SIZE).items()], "Initial holdings"))
-        note(f"The 20 with the highest RS of the {len(first)} BUY stocks at the 28 Dec 2026 close. " + shared_with_surge(list(first.index[:buy_list.SIZE])))
+        note(f"The 20 with the highest RS of the {len(first)} BUY stocks at the 30 Dec 2026 close. " + shared_with_surge(list(first.index[:buy_list.SIZE])))
     else:
         now = track.iloc[-1]
         colours = {buy_list.BOOK: charts.SERIES[0], "all": charts.INK, "nifty500": charts.SERIES[2]}
@@ -1525,7 +1536,7 @@ ACTION_RULES = (
 
 PERFORMANCE_TERMS = (
     ("Backtest", "The rule tried on past prices. It is not a live record and usually looks better than what follows."),
-    ("Live", "Followed day by day from 28 Dec 2026 as a paper portfolio, with no real money. Also called paper trading or forward testing."),
+    ("Live", "Followed day by day from 31 Dec 2026 as a paper portfolio, with no real money. Also called paper trading or forward testing."),
     ("Since inception", "From the first day of the record shown."),
     ("MTD, YTD", "Month to date and year to date: the return since the last close of the previous month or year."),
     ("CAGR", "Compound annual growth rate: the steady yearly return that would give the same final value."),

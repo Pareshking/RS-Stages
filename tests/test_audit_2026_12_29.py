@@ -10,7 +10,7 @@ from rs_stages import buy_list, climb, live_test, prices, quant, signal_card
 from rs_stages.actions import action_reason
 from rs_stages.screener import TREND_TEMPLATE_CONDITIONS
 from rs_stages.ui import components as ui
-from tests.test_record import _Clock, open_record, words
+from tests.test_record import _Clock, open_record, started, words  # noqa: F401
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 NAMES = [f"A{i:02d}" for i in range(30)]
@@ -51,7 +51,7 @@ def test_a_new_symbol_is_not_a_sale(tmp_path, monkeypatch, name, module, book):
         monkeypatch.setattr(module, "ROOT", root)
         monkeypatch.setattr(module, "load", lambda root=root: load(root))
         monkeypatch.setattr(job, "UNIVERSE", root / "members.csv")
-        for day in ("2026-12-29", "2026-12-30", "2027-01-11", "2027-01-20", "2027-03-01"):
+        for day in ("2026-12-31", "2027-01-01", "2027-01-11", "2027-01-20", "2027-03-01"):
             swap = {new: "FRESH"} if new and pd.Timestamp(day) >= RENAMED else {}
             table = close.rename(columns=swap)
             pd.DataFrame({"Symbol": [swap.get(n, n) for n in NAMES]}).to_csv(root / "members.csv", index=False)
@@ -59,8 +59,6 @@ def test_a_new_symbol_is_not_a_sale(tmp_path, monkeypatch, name, module, book):
             monkeypatch.setattr(job, "closes", lambda names, start, last, table=table: table[[*[n for n in names if n in table], "NIFTY_500"]].loc[start:last].copy())
             monkeypatch.setattr(job, "index_close", lambda table=table: table["NIFTY_500"])
             monkeypatch.setattr(job, "pd", _Clock(day))
-            if name == "buy_list_update" and day == "2026-12-29":
-                job.main(first=True)
             job.main()
         results.append(load(root))
     plain = results[0]
@@ -82,7 +80,7 @@ def test_the_live_test_prices_a_renamed_stock_and_keeps_its_frozen_symbol(tmp_pa
     monkeypatch.setattr(live_test, "load", lambda: (picks, None, None))
     monkeypatch.setattr(prices, "renames", lambda: {held: "FRESH"})
     monkeypatch.setattr(job, "pd", _Clock("2027-01-05"))
-    days = pd.bdate_range("2026-12-28", "2027-01-04")
+    days = pd.bdate_range("2026-12-31", "2027-01-04")
     names = [s if s != held else "FRESH" for s in universe["symbol"]]
     table = pd.DataFrame(np.linspace(100, 110, len(days))[:, None].repeat(len(names), 1), days, names).assign(NIFTY_500=1.0)
     monkeypatch.setattr(job, "closes", lambda asked, start, last: table[[*[n for n in asked if n in table], "NIFTY_500"]].copy())
@@ -123,7 +121,7 @@ def test_the_buy_reason_does_not_deny_a_breakout():
 
 def test_every_backtest_ends_on_the_same_day_and_has_one_benchmark():
     surge, buys, lists = climb.load()["past"], buy_list.load()["past"], live_test.load_past()
-    assert surge.index[-1] == buys.index[-1] == lists.index[-1] == climb.START
+    assert surge.index[-1] == buys.index[-1] == lists.index[-1] == climb.BACKTEST_END
     pd.testing.assert_series_equal(surge["all"], buys["all"])
     assert surge["all"].iloc[1] == pytest.approx(100 / 1.0015, abs=1e-3)       # bought once, at the next close, as in the live record
 
@@ -138,11 +136,11 @@ def test_the_address_follows_the_chosen_portfolio_and_a_second_tap_changes_nothi
     assert not at.exception and at.button_group(key="record_book").value == "S1" and at.query_params["list"] in ("S1", ["S1"])
 
 
-def test_the_buying_day_is_explained(monkeypatch):
+def test_the_buying_day_is_explained(started, monkeypatch):  # noqa: F811
     data = climb.load()
     monkeypatch.setattr(climb, "load", lambda: data | {"track": data["track"].iloc[:3]})
     at = open_record("Surge", record="live")
     at.button_group(key="record_frequency").set_value("Daily").run()
-    assert "On 28 Dec 2026 the portfolio bought at the close" in words(at)
+    assert "On 31 Dec 2026 the portfolio bought at the close" in words(at)
     at.button_group(key="record_frequency").set_value("Monthly").run()
     assert "portfolio bought at the close, so" not in words(at)

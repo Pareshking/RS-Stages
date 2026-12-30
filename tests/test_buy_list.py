@@ -57,10 +57,10 @@ def test_labels_use_nothing_after_their_day():
 
 
 def test_the_first_twenty_are_bought_at_the_next_close():
-    held, trades, track = run(market(), "2026-12-29")
+    held, trades, track = run(market(), "2026-12-31")
     mine = held[held.symbol != b.CASH]
-    assert list(mine.symbol) == NAMES[:20] and (mine.bought == pd.Timestamp("2026-12-29")).all() and mine.value.nunique() == 1
-    assert track.loc["2026-12-29", ["buy", "all"]].tolist() == pytest.approx([100 / 1.0015] * 2) and trades.empty
+    assert list(mine.symbol) == NAMES[:20] and (mine.bought == pd.Timestamp("2026-12-31")).all() and mine.value.nunique() == 1
+    assert track.loc["2026-12-31", ["buy", "all"]].tolist() == pytest.approx([100 / 1.0015] * 2) and trades.empty
 
 
 def test_a_stock_is_sold_below_50_and_only_after_the_week_ends():
@@ -69,7 +69,7 @@ def test_a_stock_is_sold_below_50_and_only_after_the_week_ends():
     held, trades, _ = run(market(), "2027-01-11", weak)
     close = market()
     assert trades.symbol.tolist() == ["A03"] and trades.sold.iloc[0] == pd.Timestamp("2027-01-11")
-    assert trades.gain.iloc[0] == pytest.approx(close.at[pd.Timestamp("2027-01-11"), "A03"] / close.at[pd.Timestamp("2026-12-29"), "A03"] * .9985 / 1.0015 - 1)
+    assert trades.gain.iloc[0] == pytest.approx(close.at[pd.Timestamp("2027-01-11"), "A03"] / close.at[pd.Timestamp("2026-12-31"), "A03"] * .9985 / 1.0015 - 1)
     assert {"A04", "A20"} <= set(held.symbol) and "A21" not in set(held.symbol)            # at 50 it stays; the next BUY takes the place
 
 
@@ -83,7 +83,7 @@ def test_one_run_or_many_give_the_same_record_and_the_diary_adds_up():
     choose = lambda day: table(A03=40, A07=30) if day >= FRIDAY else table()  # noqa: E731
     whole = run(market(), DAYS[-1], choose, diary=(diary := []))
     state = None
-    for upto in ("2026-12-28", "2026-12-29", "2027-01-08", "2027-01-11", "2027-01-11", DAYS[-1]):
+    for upto in ("2026-12-30", "2026-12-31", "2027-01-08", "2027-01-11", "2027-01-11", DAYS[-1]):
         state = run(market(), upto, choose, state)
     for one, many in zip(whole, state):
         pd.testing.assert_frame_equal(one, many, check_freq=False)
@@ -119,44 +119,57 @@ def _job(tmp_path, monkeypatch):
 
 def test_the_daily_job_keeps_the_first_list_and_only_adds(tmp_path, monkeypatch):
     job = _job(tmp_path, monkeypatch)
-    monkeypatch.setattr(job, "pd", _Clock("2026-12-29"))
-    job.main(first=True)
+    monkeypatch.setattr(job, "pd", _Clock("2026-12-30"))
+    job.main()
+    assert not (tmp_path / "first_list.csv").exists() and not (tmp_path / "track.csv").exists()          # its close is not out yet
+    monkeypatch.setattr(job, "pd", _Clock("2026-12-31"))
+    job.main()
     fixed = (tmp_path / "first_list.csv").read_bytes()
-    with pytest.raises(SystemExit):
-        job.main(first=True)
-    saved = ""
-    for morning in ("2026-12-29", "2026-12-30", "2026-12-30", "2027-01-05", "2027-01-20"):
+    saved = (tmp_path / "track.csv").read_text()
+    assert len(b.load(tmp_path)["track"]) == 1 and not (tmp_path / "diary.csv").exists()
+    for morning in ("2026-12-31", "2027-01-01", "2027-01-01", "2027-01-06", "2027-01-20"):
         monkeypatch.setattr(job, "pd", _Clock(morning))
         job.main()
         text = (tmp_path / "track.csv").read_text()
         assert text.startswith(saved) and (tmp_path / "first_list.csv").read_bytes() == fixed
         saved = text
     data = b.load(tmp_path)
-    assert list(data["track"].index) == list(pd.bdate_range("2026-12-28", "2027-01-19"))
+    assert list(data["track"].index) == list(pd.bdate_range("2026-12-30", "2027-01-19"))
     assert data["diary"]["gain"].sum() == pytest.approx(data["track"]["buy"].iloc[-1] - 100, abs=1e-3)
 
 
-def test_the_published_first_list_is_the_sites_buy_list():
-    first = b.load()["first"]
-    assert len(first) == 750 and first["buy"].sum() == 114 and (first.loc[first["buy"], "rs"] >= 80).all()
+def first_list():
+    """A first list with real symbols, as the job would save it. The labels are made up, so tomorrow's data cannot change the test."""
+    t = pd.read_csv(b.ROOT.parent / "data" / "latest_research.csv").sort_values("RS_Blend", ascending=False).set_index("Symbol")
+    return pd.DataFrame({"blend": t["RS_Blend"], "rs": np.linspace(99, 1, len(t)), "buy": np.arange(len(t)) < 40}).rename_axis("symbol")
+
+
+def ranked_surge(monkeypatch):
+    """Surge ranked for the first time and not bought yet."""
+    held, trades, track = climb.begin()
+    data = climb.load()
+    data |= {"first": data["scores"], "holdings": held, "trades": trades, "track": track, "diary": None}
+    monkeypatch.setattr(climb, "load", lambda: data)
 
 
 def test_the_page_before_the_first_purchase(monkeypatch):
+    ranked_surge(monkeypatch)
     held, trades, track = b.begin()
-    data = b.load() | {"holdings": held, "trades": trades, "track": track}
+    data = b.load() | {"first": first_list(), "holdings": held, "trades": trades, "track": track, "diary": None}
     monkeypatch.setattr(b, "load", lambda: data)
     page = words(_open("BUY portfolio"))
-    assert "Starts at the close on 29 Dec 2026" in page and "Initial holdings: 20 stocks" in page and "SIGMAADV" in page and "stocks are also in the Surge portfolio" in page and ">Main</span></h1>" not in page
+    assert "Starts at the close on 31 Dec 2026" in page and "Initial holdings: 20 stocks" in page and first_list().index[0] in page and "stocks are also in the Surge portfolio" in page and ">Main</span></h1>" not in page
 
 
 @pytest.fixture
 def started(monkeypatch):
-    first = b.load()["first"]
+    ranked_surge(monkeypatch)
+    first = first_list()
     names = list(first.index[:60])
     close = pd.DataFrame(100 + np.arange(len(DAYS))[:, None] * np.linspace(1, -.5, 60), DAYS, names)
-    choose = lambda day: first if day == b.START else first.assign(rs=first["rs"].where(first.index != "SIGMAADV", 40), buy=first["buy"] & (first.index != "SIGMAADV"))  # noqa: E731
+    choose = lambda day: first if day == b.START else first.assign(rs=first["rs"].where(first.index != names[0], 40), buy=first["buy"] & (first.index != names[0]))  # noqa: E731
     held, trades, track = b.advance(*b.begin(), close, pd.Series(np.linspace(100, 104, len(DAYS)), DAYS), names, choose, diary := [])
-    data = b.load() | {"holdings": held, "trades": trades, "track": track, "diary": pd.DataFrame(diary)}
+    data = b.load() | {"first": first, "holdings": held, "trades": trades, "track": track, "diary": pd.DataFrame(diary)}
     monkeypatch.setattr(b, "load", lambda: data)
 
 
@@ -168,9 +181,9 @@ def test_the_pages_once_it_has_begun(started):
     at.run()
     assert not at.exception and at.button_group(key="record_book").value == "BUY list"
     page = words(at)
-    assert "since 29 Dec 2026" in page and "An experiment, for comparison only." in page and "Contribution to return</h2>" in page and "Closed trades</h2>" in page
+    assert "since 31 Dec 2026" in page and "An experiment, for comparison only." in page and "Contribution to return</h2>" in page and "Closed trades</h2>" in page
     rows = standing_rows(at)[1]
-    assert any(r[0].startswith("BUY portfolio (from 29 Dec 2026)") for r in rows)
+    assert any(r[0].startswith("BUY portfolio") for r in rows)
     past = AppTest.from_file(ENTRYPOINT, default_timeout=30)
     past.query_params["view"], past.query_params["list"], past.query_params["record"] = "Track record", "BUY list", "past"
     past.run()

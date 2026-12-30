@@ -22,6 +22,12 @@ def main() -> None:
     owned = set(held["symbol"]) - {climb.CASH, climb.FUND}
     close = closes(sorted(set(members) | owned), min(held["bought"].min(), last) - pd.Timedelta(days=HISTORY), last)
     close = close.drop(columns="NIFTY_500")
+    if climb.START not in close.index:
+        print(f"The portfolios need the close of {climb.START.date()}; nothing to do yet.")
+        return
+    if not (climb.ROOT / "first_list.csv").exists():            # published before the market opens and the portfolios buy
+        table = climb.scores(climb.complete(close, members), climb.START).reindex(members)
+        table[table["score"].notna()].sort_values("score", ascending=False, kind="stable").round(4).rename_axis("symbol").to_csv(climb.ROOT / "first_list.csv")
     index = index_close().dropna()[:last]                       # its whole history: the 200-day average needs it
     held, trades, track = climb.advance(held, trades, track, close, index, members, new := [])
 

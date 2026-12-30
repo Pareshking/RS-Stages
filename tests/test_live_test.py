@@ -7,7 +7,7 @@ import pytest
 
 from rs_stages import live_test as lt
 
-DAYS = pd.to_datetime(["2026-12-28", "2026-12-29", "2026-12-30"])
+DAYS = pd.to_datetime(["2026-12-31", "2027-01-01", "2027-01-04"])
 
 
 def small():

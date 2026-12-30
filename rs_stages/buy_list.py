@@ -1,7 +1,7 @@
 """The BUY portfolio: 20 stocks from the site's own BUY list, each kept until its RS falls below 50. On paper, beside Surge.
 
-Every week's last close decides and the next session's close trades. The first list was fixed at the 28 Dec 2026 close, in
-`buy_list/first_list.csv`, before the market opened again. Closes are adjusted for splits, not for dividends.
+Every week's last close decides and the next session's close trades. The first list is the one at the 30 Dec 2026 close, saved in
+`buy_list/first_list.csv` before the market opens again. Closes are adjusted for splits, not for dividends.
 """
 from __future__ import annotations
 
@@ -11,10 +11,9 @@ from pathlib import Path
 import pandas as pd
 
 from . import quant
-from .climb import CASH, COSTS, STALE, complete, friday
+from .climb import CASH, COSTS, STALE, START, complete, friday
 
 ROOT = Path(__file__).resolve().parents[1] / "buy_list"
-START = pd.Timestamp("2026-12-28")              # the first list; bought at the next session's close
 SIZE, COST = 20, 0.0015
 BUY_RS, SELL_RS = 80, 50
 BOOK = "buy"

@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1] / "live_test"
-ENTRY, END = pd.Timestamp("2026-12-28"), pd.Timestamp("2027-12-31")
+ENTRY, END = pd.Timestamp("2026-12-31"), pd.Timestamp("2027-12-31")
 COST = 0.0012 + np.array([0.0010, 0.0020, 0.0040, 0.0075])   # one way, by size tier
 RANDOM_PORTFOLIOS, SEED, MIN_COVERAGE = 1000, 20261224, 0.95
 RULES = {

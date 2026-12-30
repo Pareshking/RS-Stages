@@ -67,7 +67,8 @@ def published() -> dict[str, pd.Timestamp | None]:
 def behind(have: dict[str, pd.Timestamp | None], newest: pd.Timestamp) -> list[str]:
     """The updates that have not published `newest`. The live test does not go past its last day."""
     due = {w: min(newest, live_test.END) if w == "live_test.yml" else newest for w in UPDATES}
-    return [w for w in UPDATES if have[w] is None or have[w] < due[w]]
+    first = {"live_test.yml": live_test.ENTRY, "climb.yml": climb.START}           # before that day there is nothing to record
+    return [w for w in UPDATES if newest >= first.get(w, newest) and (have[w] is None or have[w] < due[w])]
 
 
 def main() -> None:

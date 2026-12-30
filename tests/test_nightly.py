@@ -36,9 +36,16 @@ def test_when_to_start(at, newest, step):
 
 
 def test_only_updates_that_are_behind_are_started():
-    new, old = T("2026-12-28"), T("2026-12-24")
+    new, old = T("2027-01-05"), T("2027-01-04")
     assert nightly.behind({"real_data_audit.yml": new, "live_test.yml": None, "climb.yml": old}, new) == ["live_test.yml", "climb.yml"]
     assert nightly.behind(dict.fromkeys(nightly.UPDATES, new), new) == []
+
+
+def test_the_portfolios_are_not_waited_for_before_they_start():
+    have = {"real_data_audit.yml": T("2026-12-29"), "live_test.yml": None, "climb.yml": None}
+    assert nightly.behind(have, T("2026-12-29")) == []
+    assert nightly.behind(have, T("2026-12-30")) == ["real_data_audit.yml", "climb.yml"]           # the first lists
+    assert nightly.behind(have, T("2026-12-31")) == list(nightly.UPDATES)                          # the first purchase
 
 
 def test_the_finished_live_test_is_not_waited_for():

@@ -46,17 +46,22 @@ def test_groups_at_their_edges():
 
 
 def test_review_weeks():
-    assert c.is_month_end_week(pd.Timestamp("2026-12-24"))           # Friday the 25th was a holiday
-    assert not c.is_month_end_week(pd.Timestamp("2026-12-31"))
-    assert c.next_review(pd.Timestamp("2026-12-28")) == pd.Timestamp("2027-01-29")
+    day = pd.Timestamp
+    assert c.month_end(day("2026-12-05")) == (day("2026-12-30"), day("2026-12-31")) and c.month_end(day("2027-01-31")) == (day("2027-01-28"), day("2027-01-29"))
+    assert c.month_end(day("2027-03-01")) == (day("2027-03-30"), day("2027-03-31"))          # Good Friday is the 26th
+    assert c.month_end(day("2027-10-01")) == (day("2027-10-28"), day("2027-10-29"))          # Diwali: an hour's trading, so a close
+    assert c.next_review(day("2026-12-30"))[1] == day("2026-12-31") and c.next_review(day("2026-12-31"))[0] == day("2027-01-28")
+    assert c.is_review(day("2027-01-28"), day("2027-01-29")) and not c.is_review(day("2027-01-27"), day("2027-01-28")) and not c.is_review(day("2027-01-29"), day("2027-02-01"))
+    assert c.is_review(day("2027-01-28"), day("2027-02-01"))          # NSE closed on the planned day: the next session trades
+    assert c.is_review(day("2027-01-27"), day("2027-01-29"))          # NSE closed on the ranking day: the close before it is ranked
 
 
 def test_first_purchase_is_the_next_close_and_costs_are_paid():
-    held, trades, track = run(market(), "2026-12-28")
+    held, trades, track = run(market(), "2026-12-31")
     mine = held[(held.book == "monthly") & (held.symbol != c.CASH)]
-    assert sorted(mine.symbol) == NAMES[:20] and (mine.bought == pd.Timestamp("2026-12-28")).all()
+    assert sorted(mine.symbol) == NAMES[:20] and (mine.bought == pd.Timestamp("2026-12-31")).all()
     assert (held[held.book == "all"].symbol != c.CASH).sum() == 30
-    assert track.loc["2026-12-28", "monthly"] == pytest.approx(100 / 1.0015) and trades.empty
+    assert track.loc["2026-12-31", "monthly"] == pytest.approx(100 / 1.0015) and trades.empty
 
 
 def test_monthly_waits_for_its_review_and_weekly_does_not():
@@ -67,8 +72,8 @@ def test_monthly_waits_for_its_review_and_weekly_does_not():
     assert trades[trades.symbol == "A00"].book.tolist() == ["weekly"] and trades.sold.iloc[0] == pd.Timestamp("2027-01-11")
     held, trades, _ = run(close, "2027-02-01")
     out = trades[(trades.book == "monthly") & (trades.symbol == "A00")].iloc[0]
-    assert out.sold == pd.Timestamp("2027-02-01")
-    assert out.gain == pytest.approx(60 / close.at[pd.Timestamp("2026-12-28"), "A00"] * 0.9985 / 1.0015 - 1)
+    assert out.sold == pd.Timestamp("2027-01-29")                    # ranked on the 28th, sold on the last trading day
+    assert out.gain == pytest.approx(60 / close.at[pd.Timestamp("2026-12-31"), "A00"] * 0.9985 / 1.0015 - 1)
     assert "A20" in set(held[held.book == "monthly"].symbol)         # the next in line takes the place
 
 
@@ -76,7 +81,7 @@ def test_one_run_or_many_give_the_same_record_and_recorded_days_never_change():
     close = market()
     whole = run(close, DAYS[-1])
     state = None
-    for upto in ("2026-12-28", "2027-01-05", "2027-01-05", "2027-01-29", "2027-02-01", DAYS[-1]):
+    for upto in ("2026-12-31", "2027-01-05", "2027-01-05", "2027-01-29", "2027-02-01", DAYS[-1]):
         state = run(close, upto, state)
     pd.testing.assert_frame_equal(state[2], whole[2], check_freq=False)
     changed = close * 2
@@ -124,8 +129,8 @@ def test_new_listings_do_not_make_old_days_incomplete_but_a_thin_day_is_skipped(
     close = market()
     close.loc[:"2026-10-01", NAMES[20:]] = np.nan
     assert len(c.complete(close, NAMES)) == len(close)
-    close.loc["2026-12-29", NAMES[:5]] = np.nan
-    assert pd.Timestamp("2026-12-29") not in run(close, "2026-12-30")[2].index
+    close.loc["2027-01-04", NAMES[:5]] = np.nan
+    assert pd.Timestamp("2027-01-04") not in run(close, "2027-01-05")[2].index
 
 
 def test_portfolio_page_after_it_has_started(tmp_path, monkeypatch):

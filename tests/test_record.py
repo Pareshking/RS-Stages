@@ -93,14 +93,14 @@ def test_the_diary_adds_up_to_the_recorded_values_every_day():
 
 def test_the_index_starts_when_the_portfolios_buy():
     index = pd.Series(100.0, DAYS)
-    index["2026-12-28":] = 110.0                                        # a jump on the buying day is nobody's gain
-    track = c.advance(*c.begin(), market()[:"2026-12-29"], index, NAMES)[2]
+    index["2026-12-31":] = 110.0                                        # a jump on the buying day is nobody's gain
+    track = c.advance(*c.begin(), market()[:"2027-01-04"], index, NAMES)[2]
     assert track["nifty500"].tolist() == [100] * 4
 
 
 def test_what_a_list_earned_adds_up_to_its_result():
     picks = pd.DataFrame({"strategy": "S1", "symbol": ["X", "Y"], "tier": [0, 3]})
-    universe, g = picks[["symbol", "tier"]], pd.DataFrame({"X": [1, 1.5], "Y": [1, .9]}, pd.bdate_range("2026-12-28", periods=2))
+    universe, g = picks[["symbol", "tier"]], pd.DataFrame({"X": [1, 1.5], "Y": [1, .9]}, pd.bdate_range("2026-12-31", periods=2))
     result = lt.track(pd.concat([g] * 1, axis=1).assign(**{f"Z{i}": 1.0 for i in range(20)}),
                       pd.concat([universe, pd.DataFrame({"symbol": [f"Z{i}" for i in range(20)], "tier": 0})], ignore_index=True), picks)
     assert lt.earned(picks, g.iloc[-1], "S1").sum() == pytest.approx(result["S1"].iloc[-1] - 100)
@@ -136,14 +136,16 @@ def open_record(book, **more):
 
 def buys_not_started(monkeypatch):
     """The BUY portfolio as it was before its first purchase, whatever the saved files hold today."""
-    kept = buy_list.load()
-    monkeypatch.setattr(buy_list, "load", lambda: kept | {"track": kept["track"].iloc[:1]})
+    held, trades, track = buy_list.begin()
+    kept = buy_list.load() | {"holdings": held, "trades": trades, "track": track, "diary": None}
+    monkeypatch.setattr(buy_list, "load", lambda: kept)
 
 
 @pytest.fixture
 def not_started(monkeypatch):
-    data, picks = c.load(), lt.load()[0]
-    monkeypatch.setattr(c, "load", lambda: data | {"track": data["track"].iloc[:1], "diary": None})
+    held, trades, track = c.begin()
+    data, picks = c.load() | {"holdings": held, "trades": trades, "track": track, "diary": None}, lt.load()[0]
+    monkeypatch.setattr(c, "load", lambda: data)
     monkeypatch.setattr(lt, "load", lambda: (picks, None, None))
     buys_not_started(monkeypatch)
 
@@ -209,12 +211,29 @@ def started(monkeypatch):
     held, trades, track = c.advance(*c.begin(), market(), pd.Series(100.0, DAYS), NAMES, diary)
     data = c.load() | {"holdings": held, "trades": trades, "track": track, "diary": pd.DataFrame(diary)}
     picks, universe = lt.load()[0], pd.read_csv(lt.ROOT / "universe.csv")
-    days = pd.bdate_range("2026-12-28", DAYS[-1])
+    days = pd.bdate_range(lt.ENTRY, DAYS[-1])
     g = pd.DataFrame(np.linspace(1, 1.1, len(days))[:, None].repeat(len(universe), 1), days, universe["symbol"])
     lists = lt.track(g, universe, picks, pd.Series(100.0, days))
     monkeypatch.setattr(c, "load", lambda: data)
     monkeypatch.setattr(lt, "load", lambda: (picks, lists, g.iloc[-1]))
     buys_not_started(monkeypatch)
+
+
+@pytest.mark.parametrize("view", ["Home", "Track record", "Surge portfolio", "BUY portfolio", "Live test"])
+def test_the_pages_before_and_after_the_first_ranking(view, monkeypatch):
+    """Two evenings that come once: nothing is ranked yet, then the first lists are out and nothing is bought."""
+    empty = {"first": None, "holdings": None, "trades": None, "track": None, "diary": None}
+    surge, buys, picks = c.load() | empty, buy_list.load() | empty, lt.load()[0]
+    monkeypatch.setattr(c, "load", lambda: surge)
+    monkeypatch.setattr(buy_list, "load", lambda: buys)
+    monkeypatch.setattr(lt, "load", lambda: (picks, None, None))
+    page = words(_open(view))
+    assert "31 Dec 2026" in page
+    surge |= dict(zip(("holdings", "trades", "track"), c.begin())) | {"first": surge["scores"]}
+    buys |= dict(zip(("holdings", "trades", "track"), buy_list.begin()))
+    buys["first"] = surge["scores"].set_index("symbol").assign(rs=90.0, buy=True)
+    page = words(_open(view))
+    assert "31 Dec 2026" in page and ("portfolio" not in view or "Initial holdings: 20 stocks" in page)
 
 
 def test_the_page_once_the_record_has_begun(started):
@@ -251,15 +270,23 @@ def test_the_evening_job_saves_every_file_and_only_adds(tmp_path, monkeypatch):
     monkeypatch.setattr(job, "index_close", lambda: prices["NIFTY_500"])
     monkeypatch.setattr(job, "renamed", lambda symbols, members=(): {})
     monkeypatch.setattr(c, "load", lambda root=tmp_path, load=c.load: load(root))
+    monkeypatch.setattr(job, "pd", _Clock("2026-12-30"))
+    job.main()
+    assert [f.name for f in tmp_path.iterdir()] == ["members.csv"]      # the ranking close is not out yet
+    monkeypatch.setattr(job, "pd", _Clock("2026-12-31"))
+    job.main()
+    first = (tmp_path / "first_list.csv").read_bytes()
+    assert len(c.load(tmp_path)["track"]) == 1 and not (tmp_path / "diary.csv").exists()
     saved = ""
-    for evening in ("2026-12-29", "2026-12-30", "2026-12-30", "2027-01-05"):
+    for evening in ("2027-01-01", "2027-01-02", "2027-01-02", "2027-01-08"):
         monkeypatch.setattr(job, "pd", _Clock(evening))
         job.main()
         text = (tmp_path / "diary.csv").read_text()
         assert text.startswith(saved)
         saved = text
     data = c.load(tmp_path)
-    assert list(data["track"].index[1:]) == list(pd.bdate_range("2026-12-28", "2027-01-04"))
+    assert list(data["track"].index[1:]) == list(pd.bdate_range("2026-12-31", "2027-01-07"))
+    assert (tmp_path / "first_list.csv").read_bytes() == first
     assert not data["diary"].duplicated(["date", "book", "symbol"]).any() and data["diary"]["date"].nunique() == 6
     assert c.earned(data["diary"], "monthly").sum() == pytest.approx(data["track"]["monthly"].iloc[-1] - 100, abs=1e-3)
 
