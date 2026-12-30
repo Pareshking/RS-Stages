@@ -44,7 +44,7 @@
 ## 2026-12-29 — Full expert audit after #19 and #22
 
 Four experts, session 29 Dec 2026. No wrong published number: prices, 750 stocks on every calculated column, the three portfolios and about 194,000
-values on the live site. PTC's 11.4% price cut on 10 Aug 2026 is right (dividend of ₹23, over the 10% rule). Open until the owner decides:
+values on the live site. PTC's 11.4% price cut on 10 Aug 2026 is right (dividend of ₹23, over the 10% rule). The owner asked for all to be fixed; done in D-2.7.3, except the late split in 8, which stays:
 
 | # | Finding | Rechecked |
 |---|---|---|

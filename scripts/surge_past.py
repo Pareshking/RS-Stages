@@ -19,7 +19,7 @@ from rs_stages.prices import index_close  # noqa: E402
 lab = im.lab
 monthly = lab.run(*im.book("4S", "monthly, sell below 90 or trend break", False), n=20, cap=.15)[0]
 weekly = lab.run(*im.book("4S", "weekly, top 20", False), n=20, cap=.15)[0]
-track = pd.DataFrame({"monthly": monthly, "weekly": weekly, "all": im.st.equal_weight(lab)}).dropna()
+track = pd.DataFrame({"monthly": monthly, "weekly": weekly, "all": im.st.held_universe(lab, climb.COST)}).dropna()
 index = index_close()             # Paresh's index history file is not kept up to date: it once ended 13 sessions early and drew a flat line
 assert track.index.isin(index.index).all(), "the index lacks some sessions"
 soft = climb.weak(index).reindex(track.index)
@@ -30,7 +30,7 @@ for before, day in zip(track.index[:-1], track.index[1:]):
     half.append(fund + cash)
 track.insert(2, "half", half)
 track["nifty500"] = index.reindex(track.index)
-track = 100 * track / track.iloc[0]
+track = (100 * track / track.iloc[0])[:climb.START]            # the live record begins there
 track.round(4).rename_axis("date").to_csv(Path(__file__).resolve().parents[1] / "clean_climb" / "past.csv")
 years = (track.index[-1] - track.index[0]).days / 365.25
 print(track.index[0].date(), track.index[-1].date(), len(track))

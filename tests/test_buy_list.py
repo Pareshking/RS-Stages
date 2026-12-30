@@ -112,6 +112,7 @@ def _job(tmp_path, monkeypatch):
     monkeypatch.setattr(job, "UNIVERSE", tmp_path / "members.csv")
     monkeypatch.setattr(job, "closes", lambda names, start, last: prices.loc[start:last].copy())
     monkeypatch.setattr(job, "index_close", lambda: prices["NIFTY_500"])
+    monkeypatch.setattr(job, "renamed", lambda symbols, members=(): {})
     monkeypatch.setattr(b, "load", lambda root=tmp_path, load=b.load: load(root))
     return job
 

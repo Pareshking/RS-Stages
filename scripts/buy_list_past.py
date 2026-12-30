@@ -14,7 +14,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import base_test as bt  # noqa: E402
 
-from rs_stages import buy_list  # noqa: E402
+from rs_stages import buy_list, climb  # noqa: E402
 from rs_stages.prices import index_close  # noqa: E402
 
 repo, prices = sys.argv[1:3]
@@ -48,9 +48,9 @@ def says(name, track, trades):
 
 buy_list.complete = lambda close, universe: close           # the research prices are already filled and complete
 held, trades, track = run(lab.start - 1)
-track["all"] = bt.st.equal_weight(lab).reindex(track.index)     # members change with the index, so the benchmark is put back to equal amounts monthly
+assert np.allclose(track["all"] / 100, bt.st.held_universe(lab, buy_list.COST).reindex(track.index), rtol=1e-9)      # as Surge's backtest has it
 track["nifty500"] = index.reindex(track.index)               # from the same first day as Surge's backtest
-track = 100 * track / track.iloc[0]
+track = (100 * track / track.iloc[0])[:climb.START]           # every backtest on the page ends where the live records begin
 assert track.notna().all().all() and index.index.isin(track.index)[index.index >= track.index[0]][:len(track)].all()
 track.round(4).to_csv(buy_list.ROOT / "past.csv")
 says("the rule", track, trades)

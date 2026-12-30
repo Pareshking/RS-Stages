@@ -54,6 +54,7 @@ No implementation may silently invent a missing mathematical definition. If the 
 - Reference: last available NSE session on or before each calendar reference date.
 - `R_period = Close_latest / Close_reference - 1`.
 - Blend: `0.40×R3M + 0.20×R6M + 0.20×R9M + 0.20×R12M`.
+- A stock listed too recently for one return shows the others. It needs all four for an RS.
 - Cross-sectional score: `rank(Blend, pct=True, method='min') × 98 + 1`, rounded to integer 1–99.
 - No skip month.
 - Ranking occurs before optional liquidity UI filters.

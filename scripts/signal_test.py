@@ -191,6 +191,15 @@ def monthly(e: pd.Series) -> pd.Series:
     return e.resample("ME").last().pct_change().dropna()
 
 
+def held_universe(lab, cost: float) -> pd.Series:
+    """The members at the start, bought in equal amounts at the next close and never changed: how the live records keep their benchmark."""
+    start = lab.start - 1
+    px = pd.DataFrame(lab.px[start:]).ffill().to_numpy()
+    m = lab.member[start] & np.isfinite(px[1])
+    grown = np.nanmean(px[1:, m] / px[1, m], 1) / (1 + cost)
+    return pd.Series(np.r_[1.0, grown], lab.dates[start:])
+
+
 def equal_weight(lab) -> pd.Series:
     """All members, put back to equal weight each month, without costs."""
     marks = np.r_[lab.start - 1, lab.month_last[lab.month_last >= lab.start], len(lab.dates) - 1]

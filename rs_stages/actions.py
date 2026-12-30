@@ -87,7 +87,7 @@ def action_reason(row: Any, action: str) -> str:
         return lead + "a leader, but the close is below its 50-DMA, so hold and do not add."
     if action == "BUY★":
         return lead + "a leader within 5% of the pivot it broke out of in the last 10 sessions."
-    return lead + "a leader above its 50-DMA. No recent breakout is in buy range."
+    return lead + "a leader above its 50-DMA. It is not in buy range of a fresh breakout."
 
 
 def with_actions(frame):

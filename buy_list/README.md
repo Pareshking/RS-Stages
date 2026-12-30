@@ -10,4 +10,6 @@ Each week's last close decides and the next session's close trades. A stock is s
 - `diary.csv`: what each stock was worth and earned each day. With the `(costs)` line, a day's gains add up to that day's change in `track.csv`.
 - `past.csv`: the same code on old prices, made once by `scripts/buy_list_past.py`. A test, not a record.
 
+A stock that only changes its symbol is followed under the new one (`rs_stages.prices.renamed`). In the diary its earlier days keep the old symbol.
+
 Recorded days never change.

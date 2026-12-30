@@ -249,6 +249,7 @@ def test_the_evening_job_saves_every_file_and_only_adds(tmp_path, monkeypatch):
     prices = market().drop(pd.Timestamp("2026-12-25")).assign(NIFTY_500=100.0)
     monkeypatch.setattr(job, "closes", lambda names, start, last: prices.loc[start:last].copy())
     monkeypatch.setattr(job, "index_close", lambda: prices["NIFTY_500"])
+    monkeypatch.setattr(job, "renamed", lambda symbols, members=(): {})
     monkeypatch.setattr(c, "load", lambda root=tmp_path, load=c.load: load(root))
     saved = ""
     for evening in ("2026-12-29", "2026-12-30", "2026-12-30", "2027-01-05"):

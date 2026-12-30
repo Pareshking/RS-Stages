@@ -27,14 +27,23 @@ def calendar_asof(index: pd.DatetimeIndex, target: pd.Timestamp) -> pd.Timestamp
     return idx[pos]
 
 
-def rs_returns(close: pd.Series, latest: pd.Timestamp) -> dict[int, float]:
-    """Calculate 3/6/9/12 calendar-month simple returns."""
+def rs_returns(close: pd.Series, latest: pd.Timestamp, partial: bool = False) -> dict[int, float]:
+    """Calculate 3/6/9/12 calendar-month simple returns.
+
+    A stock listed too recently for one of them raises, or with `partial` gets NaN for that one only.
+    """
     close = close.sort_index().dropna()
     t = calendar_asof(close.index, pd.Timestamp(latest))
     latest_close = float(close.loc[t])
     out: dict[int, float] = {}
     for months in (3, 6, 9, 12):
-        ref = calendar_asof(close.index, t - pd.DateOffset(months=months))
+        try:
+            ref = calendar_asof(close.index, t - pd.DateOffset(months=months))
+        except (ValueError, KeyError):
+            if not partial:
+                raise
+            out[months] = float("nan")
+            continue
         out[months] = latest_close / float(close.loc[ref]) - 1.0
     return out
 
