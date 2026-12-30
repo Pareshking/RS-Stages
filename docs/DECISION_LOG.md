@@ -834,3 +834,8 @@ makes the test one calendar year. The test (docs/research/MONTH_END_TIMING_RESUL
 
 The records of 28 and 29 Dec were dropped. This breaks the promise that recorded days never change, once, two days in. Every dropped value was a small loss, mostly trading costs. At the 29 Dec close, from 100:
 Surge 99.69, Surge weekly 99.70, half in cash 99.69, equal-weight universe 99.55, Nifty 500 99.66; BUY 99.85; S1 97.88, S2 97.96, S3 97.88, S4 97.77, S5 97.53, S6 98.00, their universe 98.26. The files are in git before this change.
+
+### D-2.7.5 — The weekly portfolios keep trading on Mondays
+
+The owner asked for Surge weekly and BUY to trade every Monday or every Friday, tested first. They already trade at the close of the week's first session, ranked at the close of the week before. Friday did not beat it by the mark set in advance
+(docs/research/WEEKDAY_RESULTS_2026-12-30.md), so nothing changes. When Monday is a holiday they trade on the next session.
