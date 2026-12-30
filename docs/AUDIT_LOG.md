@@ -1,5 +1,21 @@
 # RS-Stages — Audit Log
 
+## 2026-12-31 — Full expert audit of the 30 Dec 2026 data (after D-2.7.3 to D-2.7.5)
+
+Four experts, frozen inputs, commit e621d23. No wrong price, RS, stage, Action, breadth or backtest figure. Both first lists (Surge and BUY, for the purchase on 31 Dec) were rebuilt independently and match.
+
+Fixed with this record:
+1. The nightly check stopped when NSE refused its daily file (HTTP 403 on 30 Dec). It now checks closes against Paresh's copy and says so.
+2. The nightly check stopped on live files removed by the restart. Until the first purchase they may be missing; after it a missing one is reported.
+3. Surge ranks again on the night it buys, so a corrected price could have bought something other than its published list (places 20 and 21 are 0.0004 apart). The job now stops before saving if that happens.
+
+Open, for the owner:
+4. Fifteen stocks show a cross at "Within 5% above a pivot broken in the last 10 sessions" although that is true of them: the rule also needs no other breakout in the 10 sessions before. The flags are right, the words are short. The same words describe "All three authors" on Setups and All stocks.
+5. KWIL, OMNI, CLEANMAX and FRACTAL: the template count on All stocks includes one condition the stock page calls too early to test.
+6. The Live test needs NSE's file for four stocks (ASIANTILES, BIRLACABLE, MANOMAY, MARKOLINES), so a refusal delays that update to the next run. A stock without a price on 31 Dec would stay at its starting value.
+7. Small: VEDPOWER's VCP says "No" where its stage is unknown; the VCP text omits two limits; "t-statistic 2.0" beside a bar of 2 is really 1.965; Today's portfolio line leaves out BUY; "23% to 37%" is 23.5% to 36.8%.
+8. 29 Oct 2027 is an NSE holiday with an hour of evening trading. It counts as a trading day here because it has a close, so Surge would trade at that close.
+
 ## 2026-08-24 — Initial quantitative foundation
 
 ### Finding 1 — Calendar-window enforcement

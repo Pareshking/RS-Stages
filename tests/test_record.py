@@ -277,6 +277,13 @@ def test_the_evening_job_saves_every_file_and_only_adds(tmp_path, monkeypatch):
     job.main()
     first = (tmp_path / "first_list.csv").read_bytes()
     assert len(c.load(tmp_path)["track"]) == 1 and not (tmp_path / "diary.csv").exists()
+    swapped = c.load(tmp_path)["first"].assign(score=lambda t: t["score"].iloc[::-1].to_numpy())
+    swapped.to_csv(tmp_path / "first_list.csv", index=False)            # a list that is not what the prices now say
+    monkeypatch.setattr(job, "pd", _Clock("2027-01-01"))
+    with pytest.raises(SystemExit, match="not the published list"):
+        job.main()
+    assert len(c.load(tmp_path)["track"]) == 1 and not (tmp_path / "diary.csv").exists()
+    (tmp_path / "first_list.csv").write_bytes(first)
     saved = ""
     for evening in ("2027-01-01", "2027-01-02", "2027-01-02", "2027-01-08"):
         monkeypatch.setattr(job, "pd", _Clock(evening))
