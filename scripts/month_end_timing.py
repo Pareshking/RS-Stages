@@ -1,6 +1,6 @@
 """Ranking on the month's second-last session and trading on its last, against today's timing and every other day.
 
-    python scripts/month_end_timing_test.py PARESH_REPO PRICE_DIR LIST        # nifty_500, nifty_total_market or early
+    python scripts/month_end_timing.py PARESH_REPO PRICE_DIR LIST        # nifty_500, nifty_total_market or early
 
 Plan: docs/research/MONTH_END_TIMING_PLAN_2026-12-30.md. Read-only research; the app does not import it.
 """

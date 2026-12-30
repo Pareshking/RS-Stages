@@ -1,6 +1,6 @@
 # When to rank and trade: results (30 Dec 2026)
 
-Plan: MONTH_END_TIMING_PLAN_2026-12-30.md. Script: `scripts/month_end_timing_test.py`. After 0.15% a side, before tax. CAGR, with the max drawdown in brackets.
+Plan: MONTH_END_TIMING_PLAN_2026-12-30.md. Script: `scripts/month_end_timing.py`. After 0.15% a side, before tax. CAGR, with the max drawdown in brackets.
 
 | Surge | Now: last week of the month | Asked: second-last session, trade on the last | Middle of the 20 possible days | Range |
 |---|---|---|---|---|
