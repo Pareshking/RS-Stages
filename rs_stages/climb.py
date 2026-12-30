@@ -4,13 +4,16 @@ Not an input to any RS-Stages calculation. Closes are adjusted for splits, not f
 """
 from __future__ import annotations
 
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1] / "clean_climb"
-START = pd.Timestamp("2026-12-24")              # the first list; bought at the next session's close
+START = pd.Timestamp("2026-12-30")              # every live portfolio is ranked at this close and bought at the next one, the year's last
+BACKTEST_END = pd.Timestamp("2026-12-24")       # the last day of every backtest on the site
+HOLIDAYS = ROOT.parent / "data" / "nse_holidays.csv"        # NSE's list, by year; a year it lacks counts every weekday
 WEEKS, SIZE, COST, CAP = 52, 20, 0.0015, 0.15
 STAY = 90                                       # monthly book: sell below this place
 TREND, HIGH, NEAR = 200, 247, 0.80              # above the 200-day EMA and within 20% of the year's high
@@ -32,18 +35,27 @@ def friday(day: pd.Timestamp) -> pd.Timestamp:
     return day.to_period("W-FRI").end_time.normalize()
 
 
-def is_month_end_week(day: pd.Timestamp) -> bool:
-    """The week holding the month's last Friday."""
-    f = friday(day)
-    return (f + pd.Timedelta(days=7)).month != f.month
+@lru_cache(maxsize=1)
+def _closed() -> pd.DatetimeIndex:
+    return pd.DatetimeIndex(pd.read_csv(HOLIDAYS, parse_dates=["date"])["date"])
 
 
-def next_review(day: pd.Timestamp) -> pd.Timestamp:
-    """The first month-end Friday after the week of `day`."""
-    f = friday(day) + pd.Timedelta(days=7)
-    while not is_month_end_week(f):
-        f += pd.Timedelta(days=7)
-    return f
+def month_end(day: pd.Timestamp) -> tuple[pd.Timestamp, pd.Timestamp]:
+    """The last two sessions of the month of `day`, by NSE's calendar: the first is ranked, the second is traded."""
+    month = pd.Timestamp(day).to_period("M")
+    ranked, traded = pd.bdate_range(month.start_time, month.end_time.normalize()).difference(_closed())[-2:]
+    return ranked, traded
+
+
+def is_review(before: pd.Timestamp, day: pd.Timestamp) -> bool:
+    """Whether the monthly portfolio trades on `day`, the session after `before`. If NSE closes on the planned day, the next session trades."""
+    return before <= month_end(before)[0] < day
+
+
+def next_review(day: pd.Timestamp) -> tuple[pd.Timestamp, pd.Timestamp]:
+    """The days of the next ranking and trade that still lie ahead at the close of `day`."""
+    here = month_end(day)
+    return here if here[1] > day else month_end(day + pd.offsets.MonthBegin())
 
 
 def complete(close: pd.DataFrame, members: list[str]) -> pd.DataFrame:
@@ -53,7 +65,7 @@ def complete(close: pd.DataFrame, members: list[str]) -> pd.DataFrame:
 
 
 def scores(close: pd.DataFrame, day: pd.Timestamp) -> pd.DataFrame:
-    """Every stock's score on `day`, the last session of its week, from closes up to that day only."""
+    """Every stock's score on `day`, from closes up to that day only: 53 weekly closes, of which `day` is the last even in mid-week."""
     raw = close.loc[:day]
     px = raw.ffill()
     week = px.groupby(px.index.to_period("W-FRI")).tail(1).iloc[-(WEEKS + 1):]
@@ -157,10 +169,11 @@ def advance(held: pd.DataFrame, trades: pd.DataFrame, track: pd.DataFrame, close
     books = {b: {r.symbol: [r.bought, r.amount, r.value] for r in held[held.book == b].itertuples()} for b in BOOKS}
     cash = {b: rows.pop(CASH)[2] for b, rows in books.items()}
     sold, days = [], []
-    buying = next((d for d in close.index if friday(d) > friday(START)), None)     # the index starts when the portfolios buy
+    buying = next((d for d in close.index if d > START), None)                     # everything is bought then, and the index starts there
     for day in close.index[close.index > track.index[-1]]:
         before = close.index[close.index < day][-1]
-        table = scores(close, before).reindex(members) if friday(before) < friday(day) else None
+        weekly, monthly = day == buying or friday(before) < friday(day), day == buying or is_review(before, day)
+        table = scores(close, before).reindex(members) if weekly or monthly else None
         now = {}
         for b, rows in books.items():
             opened = {s: r[2] for s, r in rows.items()} | {CASH: cash[b]}
@@ -168,14 +181,14 @@ def advance(held: pd.DataFrame, trades: pd.DataFrame, track: pd.DataFrame, close
                 if s in px and r[0] in px.index and pd.notna(px.at[day, s]) and pd.notna(px.at[r[0], s]):
                     r[2] = r[1] * px.at[day, s] / px.at[r[0], s]
             gain = {s: r[2] - opened[s] for s, r in rows.items()}
-            if table is not None and (b == "weekly" or is_month_end_week(before)):
+            if weekly if b == "weekly" else monthly:
                 cash[b] = _trade(rows, cash[b], b, table, close.loc[day], day, sold)
             now[b] = cash[b] + sum(r[2] for r in rows.values())
             if diary is not None and b != "all":
                 gain[COSTS] = now[b] - sum(opened.values()) - sum(gain.values())
                 value = {s: r[2] for s, r in rows.items()} | {CASH: cash[b]}
                 diary += [dict(date=day, book=b, symbol=s, value=value.get(s, 0.0), gain=gain.get(s, 0.0)) for s in [*dict.fromkeys([*value, *gain])]]
-        fund, spare = half_step(fund, spare, now["monthly"] / (days[-1] if days else track.iloc[-1])["monthly"], None if table is None else bool(soft[before]))
+        fund, spare = half_step(fund, spare, now["monthly"] / (days[-1] if days else track.iloc[-1])["monthly"], bool(soft[before]) if weekly else None)
         now[HALF] = fund + spare
         now["nifty500"] = 100.0 if buying is None or day <= buying else 100 * index[day] / index[buying]
         days.append(pd.Series(now, name=day))
@@ -191,6 +204,7 @@ def advance(held: pd.DataFrame, trades: pd.DataFrame, track: pd.DataFrame, close
 def load(root: Path = ROOT) -> dict[str, pd.DataFrame | None]:
     dates = {"holdings": ["bought"], "trades": ["bought", "sold"], "scores": ["week"], "diary": ["date"]}
     out = {k: pd.read_csv(root / f"{k}.csv", parse_dates=d) if (root / f"{k}.csv").exists() else None for k, d in dates.items()}
+    out["first"] = pd.read_csv(root / "first_list.csv") if (root / "first_list.csv").exists() else None
     for name in ("track", "past"):
         path = root / f"{name}.csv"
         out[name] = pd.read_csv(path, index_col=0, parse_dates=True) if path.exists() else None

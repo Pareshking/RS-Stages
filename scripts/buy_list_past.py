@@ -50,7 +50,7 @@ buy_list.complete = lambda close, universe: close           # the research price
 held, trades, track = run(lab.start - 1)
 assert np.allclose(track["all"] / 100, bt.st.held_universe(lab, buy_list.COST).reindex(track.index), rtol=1e-9)      # as Surge's backtest has it
 track["nifty500"] = index.reindex(track.index)               # from the same first day as Surge's backtest
-track = (100 * track / track.iloc[0])[:climb.START]           # every backtest on the page ends where the live records begin
+track = (100 * track / track.iloc[0])[:climb.BACKTEST_END]           # every backtest on the page ends where the live records begin
 assert track.notna().all().all() and index.index.isin(track.index)[index.index >= track.index[0]][:len(track)].all()
 track.round(4).to_csv(buy_list.ROOT / "past.csv")
 says("the rule", track, trades)

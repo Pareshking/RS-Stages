@@ -27,9 +27,8 @@ FORMULAS = [f"rs_stages/{n}.py" for n in ("actions", "buy_list", "climb", "data"
                                          "signal_card")]
 AUDITED = "docs/expert_audit.json"          # the formula files as the experts last saw them
 APPENDED = ("live_test/track.csv", "live_test/daily.csv", "clean_climb/track.csv", "clean_climb/diary.csv", "buy_list/track.csv", "buy_list/diary.csv",
-            "data/nifty500_tri.csv")
-FROZEN = {"buy_list/first_list.csv": "c30648743fc087c939f5ce7fcc5ee8db67e9fad96b0411eb7653bd439e5db3ab",
-          "live_test/picks.csv": "afb19c27abc7f2dd8e4682c0f46fef3f845f2887d6f6b64b2630a0cf978d0322", "live_test/universe.csv": "ef9ac66f3bc9072c239a0d8da8353fb700139f2c8fcf3453f4e7e5cb7116f81e"}
+            "data/nifty500_tri.csv", "clean_climb/first_list.csv", "buy_list/first_list.csv")
+FROZEN = {"live_test/picks.csv": "afb19c27abc7f2dd8e4682c0f46fef3f845f2887d6f6b64b2630a0cf978d0322", "live_test/universe.csv": "ef9ac66f3bc9072c239a0d8da8353fb700139f2c8fcf3453f4e7e5cb7116f81e"}
 BIG_MOVE = 0.25         # a day's move past this is either real news or a split that was not adjusted for
 MANY_CHANGED = 0.25     # share of stocks whose Action changed in a day
 TRI_LATE = 3            # sessions the Nifty 500 with dividends may be behind
@@ -184,16 +183,23 @@ def run() -> tuple[list[str], list[str]]:
     wrong, look = wrong + more[0], look + more[1]
     wrong += check_breadth(table("data/breadth_history.csv"), now, session)
 
-    track = table("clean_climb/track.csv", **by_day)
-    wrong += check_surge(table("clean_climb/holdings.csv", parse_dates=["bought"]), track, table("clean_climb/diary.csv", parse_dates=["date"]), close, session)
-    buys = table("buy_list/track.csv", **by_day)
-    if session > buy_list.START:
-        wrong += check_surge(table("buy_list/holdings.csv", parse_dates=["bought"]), buys, table("buy_list/diary.csv", parse_dates=["date"]), close, session, "BUY")
-    live = table("live_test/track.csv", **by_day)
-    wrong += check_live(table("live_test/stocks.csv", index_col=0)["growth"], live, table("live_test/picks.csv"), table("live_test/universe.csv"), close, session)
     tri = table("data/nifty500_tri.csv", **by_day)
-    for name, days in (("Surge", track.index), ("BUY portfolio", buys.index), ("Live test", live.index), ("Nifty 500 with dividends", tri.index)):
+    records = {"Nifty 500 with dividends": tri.index}
+    for name, folder in (("Surge", "clean_climb"), ("BUY", "buy_list")):
+        if session < climb.START:
+            continue
+        track = table(f"{folder}/track.csv", **by_day)
+        records[name] = track.index
+        if session > climb.START:                      # on the first evening there is a list, and nothing bought
+            wrong += check_surge(table(f"{folder}/holdings.csv", parse_dates=["bought"]), track, table(f"{folder}/diary.csv", parse_dates=["date"]), close, session, name)
+    if session >= live_test.ENTRY:
+        live = table("live_test/track.csv", **by_day)
+        records["Live test"] = live.index
+        wrong += check_live(table("live_test/stocks.csv", index_col=0)["growth"], live, table("live_test/picks.csv"), table("live_test/universe.csv"), close, session)
+    for name, days in records.items():
         wrong += check_sessions(name, days, index.index)
+    if session + pd.Timedelta(days=45) > pd.read_csv(io.StringIO(text("data/nse_holidays.csv")), parse_dates=["date"])["date"].max().to_period("Y").end_time:
+        look.append("data/nse_holidays.csv has no list for next year yet; the monthly trade day needs it.")
     if (late := int((index.index > tri.index[-1]).sum())) > TRI_LATE:
         wrong.append(f"The Nifty 500 with dividends is {late} sessions behind.")
 

@@ -824,3 +824,13 @@ The owner asked for all of them. (1) A holding that only changed its symbol was 
 a year and Surge by 15. No portfolio's own figures changed. The figures in D-2.7.0 and in docs/research keep the monthly benchmark. (3) On Streamlit's hosting each change of page went into the browser's history twice and links followed in
 the frame never reached the address; a small script (`theme.ADDRESS_JS`) corrects both. It rewrites how the hosting page keeps its history, so a change at Streamlit could undo it; the site itself would still work. (4) Every backtest ends on 24 Dec 2026,
 where the live record begins. (5) Pages now give the whole rule for "In buy range", VCP and heavy distribution. (6) New listings show the returns they have, and their template score counts only the conditions that can be tested. The labels, RS and stages are unchanged.
+
+### D-2.7.4 — Every paper portfolio starts again on 31 Dec 2026, and Surge trades on the month's last trading day
+
+The owner asked for one start for all: ranked at the 30 Dec 2026 close, bought at the 31 Dec close, and from then on ranked one session before the month's last and traded on the last.
+**Surge** and its half-in-cash version follow that every month; the days come from NSE's holiday list (`data/nse_holidays.csv`, to be extended each December), and an unplanned closure moves the trade to the next session. The weekly version and **BUY**
+start on the same day and are still checked every week: checking BUY monthly was tested and was no better. **S1 to S6** keep their lists of 24 Dec, because ranking them again needs company filings that were not kept; they are bought on 31 Dec, which
+makes the test one calendar year. The test (docs/research/MONTH_END_TIMING_RESULTS_2026-12-30.md) found the new day no better and no worse than others. It did not choose the day.
+
+The records of 28 and 29 Dec were dropped. This breaks the promise that recorded days never change, once, two days in. Every dropped value was a small loss, mostly trading costs. At the 29 Dec close, from 100:
+Surge 99.69, Surge weekly 99.70, half in cash 99.69, equal-weight universe 99.55, Nifty 500 99.66; BUY 99.85; S1 97.88, S2 97.96, S3 97.88, S4 97.77, S5 97.53, S6 98.00, their universe 98.26. The files are in git before this change.

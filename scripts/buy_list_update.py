@@ -1,7 +1,8 @@
 """Moves the BUY portfolio on by a session. Safe to run any number of times.
 
-    python scripts/buy_list_update.py            # the daily job
-    python scripts/buy_list_update.py first      # once, on 29 Dec 2026 before the market opened: fixes the first list
+    python scripts/buy_list_update.py
+
+The first run after the close of `climb.START` fixes the first list, hours before the market opens and it is bought.
 """
 import sys
 from pathlib import Path
@@ -21,7 +22,7 @@ def save(name: str, table: pd.DataFrame, **kw) -> None:
     table.to_csv(buy_list.ROOT / f"{name}.csv", date_format="%Y-%m-%d", **kw)
 
 
-def main(first: bool = False) -> None:
+def main() -> None:
     last = (pd.Timestamp.now(tz="Asia/Kolkata") - pd.Timedelta(days=1)).tz_localize(None).normalize()     # a session's prices are published overnight
     members = sorted(s for s in pd.read_csv(UNIVERSE)["Symbol"].astype(str) if not s.startswith("DUMMY"))
     old = buy_list.load()
@@ -31,17 +32,18 @@ def main(first: bool = False) -> None:
     start = None if start is None else start.rename(index=renamed(start.index, members))         # looked up apart: this list keeps the old symbol
     names = sorted({*members, *held["symbol"], *([] if start is None else start.index)} - {buy_list.CASH})
     close = closes(names, min(held["bought"].min(), last) - pd.Timedelta(days=HISTORY), last).drop(columns="NIFTY_500")
-    if first:
-        if start is not None:
-            raise SystemExit("The first list is already fixed.")
+    if start is None:
+        if buy_list.START not in close.index:
+            print(f"The first list needs the close of {buy_list.START.date()}; nothing to do yet.")
+            return
         table = buy_list.signals(close, members, buy_list.START)
-        save("first_list", table.reindex([*table.index, *sorted(set(members) - set(table.index))]).assign(buy=lambda d: d["buy"].eq(True)).round(6))
-    else:
-        choose = lambda day: start if day == buy_list.START else buy_list.signals(close, members, day)  # noqa: E731
-        held, trades, track = buy_list.advance(held, trades, track, close, index_close(), list(start.index), choose, new := [])
-        if new:                                                                 # only ever added to
-            fresh = not (buy_list.ROOT / "diary.csv").exists()
-            save("diary", pd.DataFrame(new), mode="a", header=fresh, index=False, float_format="%.6f")
+        start = table.reindex([*table.index, *sorted(set(members) - set(table.index))]).assign(buy=lambda d: d["buy"].eq(True)).round(6)
+        save("first_list", start)
+    choose = lambda day: start if day == buy_list.START else buy_list.signals(close, members, day)  # noqa: E731
+    held, trades, track = buy_list.advance(held, trades, track, close, index_close(), list(start.index), choose, new := [])
+    if new:                                                                     # only ever added to
+        fresh = not (buy_list.ROOT / "diary.csv").exists()
+        save("diary", pd.DataFrame(new), mode="a", header=fresh, index=False, float_format="%.6f")
     save("holdings", held, index=False, float_format="%.6f")
     save("trades", trades, index=False, float_format="%.6f")
     save("track", track.round(4))
@@ -50,4 +52,4 @@ def main(first: bool = False) -> None:
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:] == ["first"])
+    main()
