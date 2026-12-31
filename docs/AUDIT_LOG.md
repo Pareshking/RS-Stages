@@ -68,7 +68,7 @@ Fixed with this record:
 2. The nightly check stopped on live files removed by the restart. Until the first purchase they may be missing; after it a missing one is reported.
 3. Surge ranks again on the night it buys, so a corrected price could have bought something other than its published list (places 20 and 21 are 0.0004 apart). The job now stops before saving if that happens.
 
-Open, for the owner:
+For the owner (4, 5 and 7 fixed on 31 Dec, D-2.7.6; 6 and 8 left as they are):
 4. Fifteen stocks show a cross at "Within 5% above a pivot broken in the last 10 sessions" although that is true of them: the rule also needs no other breakout in the 10 sessions before. The flags are right, the words are short. The same words describe "All three authors" on Setups and All stocks.
 5. KWIL, OMNI, CLEANMAX and FRACTAL: the template count on All stocks includes one condition the stock page calls too early to test.
 6. The Live test needs NSE's file for four stocks (ASIANTILES, BIRLACABLE, MANOMAY, MARKOLINES), so a refusal delays that update to the next run. A stock without a price on 31 Dec would stay at its starting value.
