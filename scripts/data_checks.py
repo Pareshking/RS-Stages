@@ -229,9 +229,13 @@ def run() -> tuple[list[str], list[str]]:
 
 
 def main(tries: int = 1) -> None:
-    """`tries`: the chart prices are published a few seconds after the main table, so the nightly run looks again before it complains."""
+    """`tries`: the chart prices are published a few seconds after the main table, and are missing while they are replaced,
+    so the nightly run looks again before it complains."""
     for left in range(tries - 1, -1, -1):
-        wrong, look = run()
+        try:
+            wrong, look = run()
+        except OSError as problem:              # a file that could not be read, HTTP errors included
+            wrong, look = [f"A file could not be read, so the checks did not finish: {problem} {getattr(problem, 'url', '')}".rstrip()], []
         if not wrong or not left:
             break
         time.sleep(60)

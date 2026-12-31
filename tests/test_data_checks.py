@@ -116,6 +116,24 @@ def test_it_looks_again_before_it_complains(monkeypatch):
         c.main(tries=2)
 
 
+def test_a_file_missing_for_a_moment_is_asked_for_again(monkeypatch, capsys):
+    calls = []
+
+    def run():
+        calls.append(1)
+        if len(calls) < 3:
+            raise urllib.error.HTTPError("https://example.com/panel", 404, "Not Found", {}, None)
+        return [], []
+    monkeypatch.setattr(c, "run", run)
+    monkeypatch.setattr(c.time, "sleep", lambda s: None)
+    c.main(tries=5)
+    assert len(calls) == 3 and "All data checks passed" in capsys.readouterr().out
+    calls.clear()
+    with pytest.raises(SystemExit):
+        c.main(tries=2)
+    assert "could not be read" in capsys.readouterr().out
+
+
 def test_when_nse_refuses_its_file_the_copy_is_used_and_said_so(monkeypatch):
     day = pd.Timestamp("2026-12-30")
     copy = pd.DataFrame({"A": [10.0], "B": [np.nan]}, [day])
