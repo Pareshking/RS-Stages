@@ -1,4 +1,6 @@
 """Each nightly data check passes good data and catches a planted fault."""
+import urllib.error
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -112,3 +114,17 @@ def test_it_looks_again_before_it_complains(monkeypatch):
     monkeypatch.setattr(c, "run", lambda: (["broken"], []))
     with pytest.raises(SystemExit):
         c.main(tries=2)
+
+
+def test_when_nse_refuses_its_file_the_copy_is_used_and_said_so(monkeypatch):
+    day = pd.Timestamp("2026-12-30")
+    copy = pd.DataFrame({"A": [10.0], "B": [np.nan]}, [day])
+
+    def refuse(day):
+        raise urllib.error.HTTPError("nse", 403, "Forbidden", {}, None)
+    monkeypatch.setattr(c.prices, "bhavcopy", refuse)
+    closes, note = c.nse_closes(day, copy)
+    assert closes.to_dict() == {"A": 10.0} and "403" in note[0]
+    monkeypatch.setattr(c.prices, "bhavcopy", lambda day: pd.DataFrame({"series": ["BE", "EQ", "GS"], "symbol": ["A", "A", "B"], "close": [9, 11, 5]}))
+    closes, note = c.nse_closes(day, copy)
+    assert closes.to_dict() == {"A": 11.0} and note == []

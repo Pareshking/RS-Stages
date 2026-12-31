@@ -13,6 +13,17 @@ UNIVERSE = climb.ROOT.parent / "data" / "ind_niftytotalmarket_list.csv"
 HISTORY = 1500      # days of prices; with much less, the 200-day average is not settled and a borderline stock is sold in the wrong month
 
 
+def check_first_purchase(new: list[dict], close: pd.DataFrame, new_names: dict[str, str]) -> None:
+    """Stop, before anything is saved, when the first purchase is not the published first list. Stocks without a price that day give way to the next."""
+    first = pd.read_csv(climb.ROOT / "first_list.csv", index_col="symbol").rename(index=new_names)
+    day = min(row["date"] for row in new)
+    for book in ("monthly", "weekly"):
+        due = [s for s in climb.choose(first, book, set())[1] if s in close and pd.notna(close.at[day, s])][:climb.SIZE]
+        got = {row["symbol"] for row in new if row["date"] == day and row["book"] == book} - {climb.CASH, climb.COSTS}
+        if got != set(due):
+            raise SystemExit(f"The first purchase of {book} is not the published list: {sorted(got ^ set(due))}. Nothing was saved.")
+
+
 def main() -> None:
     last = (pd.Timestamp.now(tz="Asia/Kolkata") - pd.Timedelta(days=1)).tz_localize(None).normalize()     # a session's prices are published overnight
     old = climb.load()
@@ -30,6 +41,9 @@ def main() -> None:
         table[table["score"].notna()].sort_values("score", ascending=False, kind="stable").round(4).rename_axis("symbol").to_csv(climb.ROOT / "first_list.csv")
     index = index_close().dropna()[:last]                       # its whole history: the 200-day average needs it
     held, trades, track = climb.advance(held, trades, track, close, index, members, new := [])
+    if new and old["diary"] is None:
+        first = pd.read_csv(climb.ROOT / "first_list.csv")["symbol"]
+        check_first_purchase(new, close, renamed(first, members))
 
     whole = climb.complete(close, members)
     done = whole.index[[climb.friday(d) <= last for d in whole.index]]          # the week in progress has no score yet

@@ -28,7 +28,9 @@ FORMULAS = [f"rs_stages/{n}.py" for n in ("actions", "buy_list", "climb", "data"
 AUDITED = "docs/expert_audit.json"          # the formula files as the experts last saw them
 APPENDED = ("live_test/track.csv", "live_test/daily.csv", "clean_climb/track.csv", "clean_climb/diary.csv", "buy_list/track.csv", "buy_list/diary.csv",
             "data/nifty500_tri.csv", "clean_climb/first_list.csv", "buy_list/first_list.csv")
-FROZEN = {"live_test/picks.csv": "afb19c27abc7f2dd8e4682c0f46fef3f845f2887d6f6b64b2630a0cf978d0322", "live_test/universe.csv": "ef9ac66f3bc9072c239a0d8da8353fb700139f2c8fcf3453f4e7e5cb7116f81e"}
+FROZEN = {"clean_climb/first_list.csv": "9b5fafb2f6dc0226b5c802c4b2283e144fe66352d95d5198273b1a84fe59752d",
+          "buy_list/first_list.csv": "11c6a17022b0e031924536731467834e6ac2da23591a79926be12cffc9452d24",
+          "live_test/picks.csv": "afb19c27abc7f2dd8e4682c0f46fef3f845f2887d6f6b64b2630a0cf978d0322", "live_test/universe.csv": "ef9ac66f3bc9072c239a0d8da8353fb700139f2c8fcf3453f4e7e5cb7116f81e"}
 BIG_MOVE = 0.25         # a day's move past this is either real news or a split that was not adjusted for
 MANY_CHANGED = 0.25     # share of stocks whose Action changed in a day
 TRI_LATE = 3            # sessions the Nifty 500 with dividends may be behind
@@ -157,6 +159,16 @@ def check_formulas(record: dict[str, str], current: dict[str, str]) -> list[str]
     return [f"Formulas changed since the last full expert audit, so one is due (docs/EXPERT_AUDIT.md): {', '.join(changed)}."] if changed else []
 
 
+def nse_closes(session: pd.Timestamp, close: pd.DataFrame) -> tuple[pd.Series, list[str]]:
+    """NSE's closes for the session, and a note when NSE refuses its file, as it does to GitHub now and then: `close`, Paresh's copy, is used then."""
+    try:
+        raw = prices.bhavcopy(session)
+    except OSError as problem:
+        return close.loc[session].dropna(), [f"NSE did not give its file for {session.date()} ({problem}), so closes were checked against Paresh's copy of it."]
+    raw = raw[raw["series"].isin(list(prices.SERIES))].assign(rank=lambda d: d["series"].map(prices.SERIES)).sort_values("rank", kind="stable")
+    return raw.drop_duplicates("symbol").set_index("symbol")["close"].astype(float), []
+
+
 def run() -> tuple[list[str], list[str]]:
     git("fetch", "--quiet", "--depth=60", "origin", "main")
     main = git("rev-parse", "FETCH_HEAD").strip()
@@ -173,9 +185,9 @@ def run() -> tuple[list[str], list[str]]:
     listed = [s for s in table("data/ind_niftytotalmarket_list.csv")["Symbol"].astype(str) if not s.startswith("DUMMY")]
     index = prices.index_close()
     close = pd.read_parquet(prices.fetch(prices.NSE)).loc[climb.START:session]
-    raw = prices.bhavcopy(session)
-    raw = raw[raw["series"].isin(list(prices.SERIES))].assign(rank=lambda d: d["series"].map(prices.SERIES)).sort_values("rank", kind="stable")
-    wrong, look = check_research(now, before, listed, raw.drop_duplicates("symbol").set_index("symbol")["close"].astype(float), session)
+    printed, refused = nse_closes(session, close)
+    wrong, look = check_research(now, before, listed, printed, session)
+    look += refused
     if session != index.index[-1]:
         wrong.append(f"The main table is for {session.date()}, but prices reach {index.index[-1].date()}.")
     with np.load(prices.fetch(PANEL_URL), allow_pickle=False) as p:
@@ -204,6 +216,10 @@ def run() -> tuple[list[str], list[str]]:
         wrong.append(f"The Nifty 500 with dividends is {late} sessions behind.")
 
     for path in APPENDED:
+        if not git("ls-tree", main, "--", path):
+            if session > climb.START:                   # until then the portfolios have not bought anything
+                wrong.append(f"{path} is missing.")
+            continue
         commits = git("log", "-2", "--format=%H", main, "--", path).split()
         if len(commits) == 2 and git("ls-tree", commits[1], "--", path):
             wrong += check_unchanged(path, text(path, commits[1]), text(path))
