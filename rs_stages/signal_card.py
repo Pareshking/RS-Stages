@@ -213,7 +213,7 @@ def weinstein_line(row: Any) -> str:
 
 
 #: The numbers each published yes/no needs. Without them the answer is "cannot tell yet", not "no".
-#: SMA_200_Before is set by the stock page, from the length of the price history.
+#: SMA_200_Before is set by the pages, from the length of the price history.
 NEEDS = {
     "Above_MA_30W": ("MA_30W",), "MA_30W_Rising": ("MA_30W_Slope_10S_Pct",), "MA10W_Above_MA30W": ("MA_10W", "MA_30W"), "Above_MA_10W": ("MA_10W",),
     "RS_Not_Lagging": ("RS_Score",), "TT1_Above_150_200": ("SMA_150", "SMA_200"), "TT2_150_Above_200": ("SMA_150", "SMA_200"),
@@ -313,7 +313,7 @@ def oneil_checklist(row: Any) -> list[tuple[str, bool | None]]:
         ("Up/down volume above 1.3 confirms accumulation (IBD's own mark is 1.0)", _passes(ud, ud > UD_CONFIRM)),
     ]
     if "In_Buy_Range" in row.index:
-        items.append(("Within 5% above a pivot broken in the last 10 sessions", bool(row.get("In_Buy_Range"))))
+        items.append(("Within 5% above the pivot of a fresh breakout (last 10 sessions, none in the 10 before)", bool(row.get("In_Buy_Range"))))
     if "RS_Line_At_High" in row.index:
         items.append(("RS line at a 52-week high", answer(row, "RS_Line_At_High")))
     if "RS_Line_NH_Before_Price" in row.index:

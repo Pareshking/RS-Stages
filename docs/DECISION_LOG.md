@@ -839,3 +839,8 @@ Surge 99.69, Surge weekly 99.70, half in cash 99.69, equal-weight universe 99.55
 
 The owner asked for Surge weekly and BUY to trade every Monday or every Friday, tested first. They already trade at the close of the week's first session, ranked at the close of the week before. Friday did not beat it by the mark set in advance
 (docs/research/WEEKDAY_RESULTS_2026-12-30.md), so nothing changes. When Monday is a holiday they trade on the next session.
+
+### D-2.7.6 — The wording and count faults of the 30 Dec 2026 audit, fixed
+
+The buy-range line on the stock page and the "All three authors" text now give the whole rule, no other breakout in the 10 sessions before included; the VCP texts give the base depth and the two tighter steps, and a stock without a stage shows no VCP answer. The template
+count is out of the conditions a new stock can be tested on, in the tables and in the boxes of the stock page. Today names the BUY portfolio, the t-statistic has two decimals, and Surge's range over trading days reads 24% to 37%. No label, RS, stage or portfolio changes.

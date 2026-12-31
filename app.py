@@ -162,6 +162,20 @@ def cached_days() -> dict[str, float]:
     return _days(cached_snapshot().decision_date)
 
 
+@st.cache_resource(ttl=1800, max_entries=1, show_spinner=False)
+def _young(day) -> frozenset[str]:
+    panel, _ = cached_panel()
+    if panel is None:
+        return frozenset()
+    return frozenset(s for s, n in zip(panel.symbols, (~np.isnan(panel.close)).sum(axis=0)) if n < 200 + TREND_TEMPLATE_RISING_SESSIONS)
+
+
+def can_test_200(rows: pd.DataFrame) -> pd.DataFrame:
+    """Marks the stocks too new to have had a 200-DMA a month ago, so that no page says it is not rising."""
+    young = _young(cached_snapshot().decision_date)
+    return rows.assign(SMA_200_Before=[math.nan if s in young else 0.0 for s in rows["Symbol"]])
+
+
 SNAP = cached_snapshot()
 DATA = SNAP.research
 BREADTH = breadth_snapshot(DATA)
@@ -300,7 +314,7 @@ def points(frame: pd.DataFrame, column: str, digits: int = 2) -> list[dict]:
 
 
 def stock_table(frame: pd.DataFrame, columns=None, sorted_by: str | None = None, label: str = "Stocks") -> None:
-    write(ui.screener_table(frame, cached_sparklines(), columns=columns, sorted_by=sorted_by, days=cached_days(), label=label))
+    write(ui.screener_table(can_test_200(frame), cached_sparklines(), columns=columns, sorted_by=sorted_by, days=cached_days(), label=label))
 
 
 def stage_gap() -> str:
@@ -425,7 +439,7 @@ def page_dashboard() -> None:
 def portfolio_line() -> str:
     track, live = climb.load()["track"], live_test.load()[1]
     if track is None or len(track) < 2:
-        return "The Surge portfolio and the six Live test lists start at the close on 31 Dec 2026. No real money is involved."
+        return "The Surge portfolio, the BUY portfolio and the six Live test lists start at the close on 31 Dec 2026. No real money is involved."
     now = track.iloc[-1]
     text = (f"<b>Surge portfolio {now['monthly'] - 100:+.1f}%</b> since 31 Dec 2026, against {now['all'] - 100:+.1f}% for the equal-weight universe "
             f"and {now['nifty500'] - 100:+.1f}% for the Nifty 500 (price return).")
@@ -491,7 +505,7 @@ SCREENER_PRESETS = {
     "All": ("", lambda f: f),
     "All three authors": (
         "Stocks that meet all three authors' rules on the same day. Weinstein: above a rising 30-week MA, Mansfield RS above zero. O'Neil: RS 80 or more, "
-        "up/down volume above 1.3, within 5% above a pivot broken in the last 10 sessions. Minervini: all eight trend conditions. "
+        "up/down volume above 1.3, within 5% above a pivot broken in the last 10 sessions, with no other breakout in the 10 before. Minervini: all eight trend conditions. "
         "In our test these did no better than the BUY list.",
         lambda f: f[signal_card.all_three(f)],
     ),
@@ -502,7 +516,7 @@ SCREENER_PRESETS = {
     ),
     "SELL": ("Stage 4, or Stage 3 with RS below 50. For stocks you hold.", lambda f: f[f["Action"] == "SELL"]),
     "VCP": (
-        "Volatility contraction pattern: price swings shrinking and volume drying up over the last 50 sessions, in Stage 2.",
+        "Volatility contraction pattern: price swings shrinking and volume drying up over the last 50 sessions, in at least 2 steps, in Stage 2 and in a base no deeper than 35%.",
         lambda f: f[flag(f, "VCP_Setup")],
     ),
     "RS line new high before price": (
@@ -727,16 +741,12 @@ def change_table(rows: pd.DataFrame, label: str) -> str:
 # --- Stock ------------------------------------------------------------------
 def page_stock() -> None:
     symbol = state["symbol"]
-    match = DATA[DATA["Symbol"] == symbol]
+    match = can_test_200(DATA[DATA["Symbol"] == symbol])
     if match.empty:
         heading("Stock")
         write(ui.missing_notice("No stock to show", "Use the search box at the top to find one."))
         return
     row = match.iloc[0].copy()
-    panel = cached_panel()[0]
-    history = None if panel is None else panel.series(symbol)
-    if history is not None and len(history) < 200 + TREND_TEMPLATE_RISING_SESSIONS:
-        row["SMA_200_Before"] = math.nan        # the 200-DMA exists, but not yet a month ago
     company = row.get("Company Name")
     change = cached_days().get(symbol)
     change_html = f'<small>{ui.signed(fmt_return(change), change)} <span class="dim">1 day</span></small>' if change is not None else ""
@@ -812,10 +822,10 @@ def _author_box(title: str, conditions: list[tuple[str, bool | None]], conclusio
     The conclusion is not free text: signal_card.py builds it from the row's own
     values, so it can only name a criterion the checklist already shows as met.
     """
-    met, _ = ui.met_count(conditions)
+    met, early = ui.met_count(conditions)               # out of those a new stock can be tested on, as in the tables
     closing = f'<div class="ws-note" style="margin-top:10px">{ui.esc(conclusion)}</div>' if conclusion else ""
     return (
-        f'<div class="ws-box"><div class="ws-card-title"><div>{ui.esc(title)}</div><span class="num">{met}/{len(conditions)}</span></div>'
+        f'<div class="ws-box"><div class="ws-card-title"><div>{ui.esc(title)}</div><span class="num">{met}/{len(conditions) - early}</span></div>'
         f"{ui.checklist(conditions)}{closing}</div>"
     )
 
@@ -861,7 +871,7 @@ def _all_numbers(row: pd.Series) -> str:
             ("Contraction", fmt_ratio(row.get("Contraction_Ratio")), "Recent swings against the start of the 50-session base. 0.60× or less is tight."),
             ("Volume dry-up", fmt_ratio(row.get("Volume_DryUp")), "Last 10 sessions against the 50 before. 0.80× or less is quiet."),
             ("Tighter steps", fmt_number(row.get("VCP_Contractions"), 0), "Out of 4."),
-            ("VCP", ui.state_pill(row.get("VCP_Setup"), "good"), "All of the above (at least 2 tighter steps), in Stage 2, with a base no deeper than 35%. Not a decision rule."),
+            ("VCP", ui.state_pill(row.get("VCP_Setup") if pd.notna(row.get("Stage")) else None, "good"), "All of the above (at least 2 tighter steps), in Stage 2, with a base no deeper than 35%. Not a decision rule."),
             ("Pivot", fmt_price(row.get("VCP_Pivot")), "Highest high of the 50 sessions before the last."),
             ("To pivot", "Above it" if to_pivot < 0 else fmt_pct(to_pivot), "How far the price has to rise."),
             ("ATR (14-day)", fmt_pct(row.get("ATR_Pct"), signed=False), "Average true range: the usual daily move, as a % of the price."),
@@ -918,7 +928,7 @@ SETUPS = {
     ),
     "VCP": (
         ui.SETUP_COLUMNS,
-        "Volatility contraction pattern: Stage 2 stocks whose price swings have shrunk to 0.60× or less and whose volume has dried to 0.80× or less. Minervini's pattern, our detector.",
+        "Volatility contraction pattern: Stage 2 stocks whose price swings have shrunk to 0.60× or less and whose volume has dried to 0.80× or less, in at least 2 tighter steps and a base no deeper than 35%. Minervini's pattern, our detector.",
         lambda f: f[flag(f, "VCP_Setup")],
     ),
     "Stage 1 ready": (
@@ -942,7 +952,7 @@ SETUPS = {
     "All three authors": (
         ui.SETUP_COLUMNS,
         "Stocks that meet all three authors' rules on the same day. Weinstein: above a rising 30-week MA, Mansfield RS above zero. O'Neil: RS 80 or more, "
-        "up/down volume above 1.3, within 5% above a pivot broken in the last 10 sessions. Minervini: all eight trend conditions. "
+        "up/down volume above 1.3, within 5% above a pivot broken in the last 10 sessions, with no other breakout in the 10 before. Minervini: all eight trend conditions. "
         "Leave out the breakout and the volume, and almost every BUY stock qualifies.",
         lambda f: f[signal_card.all_three(f)],
     ),
@@ -1298,7 +1308,7 @@ def _record_risk(track: pd.DataFrame, book: str, against: str, other: str, kind:
     else:
         text = (f"Over {check['months']} months the excess return averaged {check['average']:+.1f} percentage points a month. "
                 + ("One this steady would rarely come from luck alone" if check["t"] >= 2 else "One this uneven can still come from luck")
-                + f" (t-statistic {check['t']:.1f}; 2 or more is the usual bar)."
+                + f" (t-statistic {check['t']:.2f}; 2 or more is the usual bar)."
                 + (" But it was chosen after seeing these years, so the backtest flatters it. Only the live record can settle it." if kind == PAST else ""))
     note(text)
     if kind == LIVE and past is not None and book in past:
@@ -1448,7 +1458,7 @@ def page_surge_portfolio() -> None:
                 "Closed trades", hide=(1,)))
     section("How it works")
     note("The portfolio holds up to 20 of the strongest Surge stocks in equal amounts when bought. It is rebalanced once a month: ranked at the close of the second-last trading day and traded at the close of the last. "
-         "Stocks that have weakened are sold and stronger ones take their place. Results are after trading costs. Prices are adjusted for splits, not dividends.<br><br><b>Backtests.</b> CAGR of about 31% on the Nifty Total Market since Nov 2021 with a max drawdown of 32%. Trading on another day of the month gave a CAGR of 23% to 37%, with a max drawdown of up to 42%, so much of the figure is luck. On the Nifty 500 "
+         "Stocks that have weakened are sold and stronger ones take their place. Results are after trading costs. Prices are adjusted for splits, not dividends.<br><br><b>Backtests.</b> CAGR of about 31% on the Nifty Total Market since Nov 2021 with a max drawdown of 32%. Trading on another day of the month gave a CAGR of 24% to 37%, with a max drawdown of up to 42%, so much of the figure is luck. On the Nifty 500 "
          "since 2010 it was about 23% with a max drawdown of 39%. All before tax. This rule was picked after seeing that history, so expect less. Judge it on the live record here, against the "
          "equal-weight universe.")
 
