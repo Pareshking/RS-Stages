@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import math
 import pathlib
+import re
 import sys
 
 import numpy as np
@@ -203,8 +204,10 @@ if state.get("_address") != _address():
     view, symbol, industry, stage, ready_list, kept_record = _address()
     view = OLD_VIEWS.get(view, view)
     state["view"] = view if view in VIEWS else "Dashboard"
-    if symbol in COMPANY:
-        state["symbol"] = symbol
+    if symbol in COMPANY or (state["view"] == "Stock" and re.fullmatch(r"[\w&-]{1,20}", symbol or "")):
+        state["symbol"] = symbol                    # an unknown one is said to be unknown; it never opens another stock
+    elif state.get("symbol") not in COMPANY:
+        state.pop("symbol", None)
     state["screener_industry"] = industry if industry in INDUSTRIES else "All"
     state["industry_pick"] = industry if industry in INDUSTRIES else "None"
     state["screener_stage"] = stage_display(stage) if stage in STAGE_ORDER else "All"
@@ -317,6 +320,11 @@ def stock_table(frame: pd.DataFrame, columns=None, sorted_by: str | None = None,
     write(ui.screener_table(can_test_200(frame), cached_sparklines(), columns=columns, sorted_by=sorted_by, days=cached_days(), label=label))
 
 
+def stock_cell(symbol: str) -> str:
+    """A portfolio's stock, linked only when this site has a page for it."""
+    return ui.symbol_cell(symbol, COMPANY.get(symbol), symbol in COMPANY)
+
+
 def stage_gap() -> str:
     """Why the four Stages do not add up to the whole index."""
     universe, placed = len(SNAP.universe), BREADTH["classified"]
@@ -407,7 +415,7 @@ def page_dashboard() -> None:
     else:
         stock_table(buys.head(10), ("symbol", "price", "day", "trend", "r3m", "r12m", "rs", "range", "industry", "action"), "rs", "Strongest stocks with a BUY label")
         note('<div style="margin-top:10px">A list to study, not advice. These stocks have already risen a lot, so they overlap with any momentum '
-             "portfolio. BUY★ means the stock broke out in the last 10 sessions and is still within 5% of its pivot, the price it broke out from.</div>")
+             "portfolio. BUY★ means the stock broke out in the last 10 sessions, with no other breakout in the 10 before, and is 0 to 5% above its pivot, the price it broke out from.</div>")
 
     section("What changed since the last close", "Every change", "?view=Movers")
     groups = {} if SNAP.previous is None else transitions(DATA, SNAP.previous)
@@ -436,13 +444,28 @@ def page_dashboard() -> None:
     _manual_trigger_control()
 
 
+#: Every paper portfolio was bought at this close.
+SINCE = "31 Dec 2026"
+ONLY_BOUGHT = f"The stocks were bought at the close on {SINCE}, so this is only trading costs so far, and the index counts as 0%."
+
+
+def only_bought(track: pd.DataFrame) -> bool:
+    """Whether the record holds the money put in and the evening of the purchase, and no price has moved since."""
+    return len(track) == 2
+
+
 def portfolio_line() -> str:
     track, live = climb.load()["track"], live_test.load()[1]
     if track is None or len(track) < 2:
         return "The Surge portfolio, the BUY portfolio and the six Live test lists start at the close on 31 Dec 2026. No real money is involved."
     now = track.iloc[-1]
-    text = (f"<b>Surge portfolio {now['monthly'] - 100:+.1f}%</b> since 31 Dec 2026, against {now['all'] - 100:+.1f}% for the equal-weight universe "
-            f"and {now['nifty500'] - 100:+.1f}% for the Nifty 500 (price return).")
+    buys = buy_list.load()["track"]
+    text = f"<b>Surge portfolio {now['monthly'] - 100:+.1f}%</b>"
+    if buys is not None and len(buys) > 1:
+        text += f" and BUY portfolio {buys.iloc[-1][buy_list.BOOK] - 100:+.1f}%"
+    text += (f" since {SINCE}, against {now['all'] - 100:+.1f}% for the equal-weight universe and {now['nifty500'] - 100:+.1f}% for the Nifty 500 (price return).")
+    if only_bought(track):
+        return f"{text} {ONLY_BOUGHT} The six Live test lists were bought the same day. No real money is involved."
     if live is not None and len(live) > 1:
         beating = sum(live.iloc[-1][k] > live.iloc[-1]["universe"] for k in live_test.RULES)
         text += f" {beating} of the 6 Live test lists are beating their equal-weight universe."
@@ -516,11 +539,11 @@ SCREENER_PRESETS = {
     ),
     "SELL": ("Stage 4, or Stage 3 with RS below 50. For stocks you hold.", lambda f: f[f["Action"] == "SELL"]),
     "VCP": (
-        "Volatility contraction pattern: price swings shrinking and volume drying up over the last 50 sessions, in at least 2 steps, in Stage 2 and in a base no deeper than 35%.",
+        "Volatility contraction pattern: Stage 2 stocks whose price swings over the last 50 sessions have shrunk to 0.60× or less and whose volume has dried to 0.80× or less, in at least 2 tighter steps and a base no deeper than 35%.",
         lambda f: f[flag(f, "VCP_Setup")],
     ),
     "RS line new high before price": (
-        "The RS line (price against the Nifty 500) is at a 52-week high while the price is still at least 5% below its own.",
+        "The RS line (price against the Nifty 500) is at a 52-week high, or within 0.5% of it, while the price is still at least 5% below its own.",
         lambda f: f[flag(f, "RS_Line_NH_Before_Price")],
     ),
     "Trend template": (
@@ -743,8 +766,10 @@ def page_stock() -> None:
     symbol = state["symbol"]
     match = can_test_200(DATA[DATA["Symbol"] == symbol])
     if match.empty:
-        heading("Stock")
-        write(ui.missing_notice("No stock to show", "Use the search box at the top to find one."))
+        heading(symbol or "Stock")
+        write(ui.missing_notice(f"{symbol} is not covered here", f"This site has pages for the {len(DATA):,} stocks of the Nifty Total Market index that have prices, and {symbol} is not one of them. "
+                                "It may be a smaller company, or have left the index or changed its symbol. Use the search box at the top to find another.")
+              if symbol else ui.missing_notice("No stock to show", "Use the search box at the top to find one."))
         return
     row = match.iloc[0].copy()
     company = row.get("Company Name")
@@ -807,6 +832,7 @@ def page_stock() -> None:
     notes = "".join([
         ui.signal_note("wait", signal_card.wait_note(row, action)),
         ui.signal_note("conflict", signal_card.conflict_note(row)),
+        ui.signal_note("caution", signal_card.sudden_fall_note(two_sessions(symbol), action)),
         ui.signal_note("caution", signal_card.caution_note(row)),
     ])
     if notes:
@@ -814,6 +840,13 @@ def page_stock() -> None:
             write('<div class="ws-h2" style="margin:0 0 6px">Where the readings interact</div>' + notes)
     with st.expander("All numbers for this stock"):
         write(_all_numbers(row))
+
+
+def two_sessions(symbol: str) -> float:
+    """Return in % over the stock's last two sessions, from the published closes."""
+    panel = cached_panel()[0]
+    history = None if panel is None else panel.series(symbol)
+    return math.nan if history is None or len(history) < 3 else (history.iloc[-1] / history.iloc[-3] - 1) * 100
 
 
 def _author_box(title: str, conditions: list[tuple[str, bool | None]], conclusion: str) -> str:
@@ -878,8 +911,8 @@ def _all_numbers(row: pd.Series) -> str:
             ("Stage 1 readiness", "Stage 1 only" if math.isnan(readiness) else f"{int(readiness)} of 5", "Even 5 of 5 keeps the Stage 1 label."),
         ]))
     if health:
-        met, _ = ui.met_count(health)
-        cards.append(ui.card(f'<div class="ws-card-title"><div>Trend health (our own count)</div><span class="num">{met}/{len(health)}</span></div>' + ui.checklist(health)))
+        met, early = ui.met_count(health)
+        cards.append(ui.card(f'<div class="ws-card-title"><div>Trend health (our own count)</div><span class="num">{met}/{len(health) - early}</span></div>' + ui.checklist(health)))
     return ui.evidence_grid(cards)
 
 
@@ -923,7 +956,7 @@ SETUPS = {
     ),
     "RS line new high before price": (
         ui.SETUP_COLUMNS,
-        "The RS line (price against the Nifty 500) is at a 52-week high while the price is still at least 5% below its own. O'Neil's early sign.",
+        "The RS line (price against the Nifty 500) is at a 52-week high, or within 0.5% of it, while the price is still at least 5% below its own. O'Neil's early sign.",
         lambda f: f[flag(f, "RS_Line_NH_Before_Price")],
     ),
     "VCP": (
@@ -933,7 +966,7 @@ SETUPS = {
     ),
     "Stage 1 ready": (
         ui.READY_COLUMNS,
-        "Stocks that stopped falling and meet 4 or 5 of five conditions: 30-week MA no longer falling, RS 50 or more, tighter range, "
+        "Stocks that stopped falling and meet 4 or 5 of five conditions: 30-week MA no longer falling (by 0.10% at most over 10 sessions), RS 50 or more, tighter range, "
         "quieter volume, price above the 10-week MA.",
         lambda f: f[pd.to_numeric(f["Stage1_Readiness"], errors="coerce") >= 4],
     ),
@@ -1031,6 +1064,10 @@ def page_setups() -> None:
 
 
 # --- Live test --------------------------------------------------------------
+def sessions(n: int) -> str:
+    return f"{n:,} session{'' if n == 1 else 's'}"
+
+
 def percent(value: float) -> str:
     return ui.signed(f"{value:+.1f}%", value)
 
@@ -1045,17 +1082,19 @@ def page_live_test() -> None:
     if not started:
         write(ui.missing_notice("Starts at the close on 31 Dec 2026", "The lists below are fixed. Results appear the next morning."))
     else:
-        now = track.iloc[-1]
+        now, moved = track.iloc[-1], len(track) - 1
         write(ui.table(
             [("List", False), ("Since inception", True), ("Beats random portfolios", True)],
-            [[f'<span class="ws-stage" style="white-space:normal">{ui.dot(colours[k])}<b>{k}</b> {ui.esc(name)}</span>', percent(now[k] - 100), f'{now[k + "_rank"]:.0f} of 100']
+            [[f'<span class="ws-stage" style="white-space:normal">{ui.dot(colours[k])}<b>{k}</b> {ui.esc(name)}</span>', percent(now[k] - 100), f'{now[k + "_rank"]:.0f} of 100' if moved else theme.DASH]
              for k, (name, _) in live_test.RULES.items()]
             + [["Equal-weight universe (1,042 eligible stocks)", percent(now["universe"] - 100), ""],
                ["Nifty 500 (price return)", percent(now["nifty500"] - 100), ""]],
             "Live test results", help=("", "Return from the close on 31 Dec 2026", "How many of 100 portfolios of the same size, picked at random, it beats"),
         ))
-        note(f'<div style="margin-top:10px">As of {fmt_date(track.index[-1])}, day {len(track) - 1}. The middle 90 of 100 random 20-stock portfolios: '
-             f'{now["random_5"] - 100:+.1f}% to {now["random_95"] - 100:+.1f}%. Lists are after buying and selling costs, so they start slightly below zero.</div>')
+        paid = [100 * (1 - ((1 - c) / (1 + c)).mean()) for c in (live_test.COST[rows["tier"]] for _, rows in picks.groupby("strategy"))]
+        costs = f"Buying and selling costs are both taken on the first day, so the lists started {min(paid):.1f}% to {max(paid):.1f}% below zero."
+        spread = f'The middle 90 of 100 random 20-stock portfolios: {now["random_5"] - 100:+.1f}% to {now["random_95"] - 100:+.1f}%.'
+        note(f'<div style="margin-top:10px">As of {fmt_date(track.index[-1])}, ' + (f"{sessions(moved)} since they were bought. {spread} {costs}" if moved else f"the day they were bought. {ONLY_BOUGHT} {costs}") + "</div>")
         if len(track) > 1:
             section("Growth of ₹100", "Full track record", ui.query_href(view="Track record", list="S1"))
             draw([{"data": points(track, k), "name": k, "color": c} for k, c in colours.items()]
@@ -1066,7 +1105,8 @@ def page_live_test() -> None:
         items = [(s, "" if grown is None else f"{(float(grown.get(s, 1.0)) - 1) * 100:+.1f}%") for s in rows]
         with st.expander(f"{key} · {name} · {len(items)} stocks"):
             note(f'<div style="margin-bottom:8px">{ui.esc(rule)}</div>')
-            write(ui.pill_row(items))
+            write(ui.pill_row(items, known=COMPANY))
+    note("A stock without a link has no page here: this site covers the Nifty Total Market index, and these lists were picked from a wider set.")
     note("S1 to S5 are the best of 3,886 rules tried, so some of their backtested return is certainly luck. S6 comes from a published paper. Each list is bought "
          "equally at the 31 Dec 2026 close and held unchanged to 31 Dec 2027. The lists share several stocks, so they will move together. Beating 95 of 100 random "
          "portfolios at the end would be encouraging, not proof: with six rules, one can get there by luck about one time in four.")
@@ -1076,7 +1116,6 @@ def page_live_test() -> None:
 ALL, N500, TRI = "Equal-weight universe", "Nifty 500", "Nifty 500 TRI"
 OTHER = {ALL: "the equal-weight universe", N500: "the Nifty 500 (price return)", TRI: "the Nifty 500 TRI"}
 LIVE, PAST = "live", "past"
-SINCE = "31 Dec 2026"
 
 
 TRI_FILE = pathlib.Path(__file__).resolve().parent / "data" / "nifty500_tri.csv"
@@ -1147,7 +1186,7 @@ def standings(mine: pd.DataFrame, lists: pd.DataFrame, buys: pd.DataFrame, kind:
     def line(frame: pd.DataFrame, column: str, name: str, against: str | None = None) -> list[str]:
         got = record.summary(frame)
         over = excess(got[base][column] - got[base][against]) if against else ""
-        return [name, *(percent(got[k][column]) if k in got else theme.DASH for k in looks), over, f"{record.worst_fall(frame[column])['fall']:.1f}%"]
+        return [name, *(percent(got[k][column]) if k in got else theme.DASH for k in looks), over, theme.DASH if kind == LIVE and only_bought(frame) else f"{record.worst_fall(frame[column])['fall']:.1f}%"]
 
     def portfolios(frame: pd.DataFrame, keys) -> list[list[str]]:
         link = lambda k: ui.query_href(view="Track record", list=k, record=kind)  # noqa: E731
@@ -1216,26 +1255,29 @@ def page_track_record() -> None:
 
 def _record_detail(track: pd.DataFrame, book: str, against: str, kind: str, past: pd.DataFrame | None) -> None:
     got, last, total = record.summary(track), track.index[-1], track.iloc[-1] - 100
-    days = len(track) - 1
+    started = track.iloc[1:] if kind == LIVE else track              # what the market did, without the evening of the purchase
+    days, quiet = len(started) - 1, len(started) < 2
     since = SINCE if kind == LIVE else fmt_date(track.index[0])
     name, short, other = book_title(book), SHORT.get(book, book), OTHER[against]
     section(f"{name}: {total[book]:+.1f}% since {since}", "What the terms mean", "?view=Methodology")
     role = "The main portfolio." if book == MAIN else "An experiment, for comparison only."
     if book in VARIANTS:
         note(VARIANTS[book][2])
-    note(f"<b>{role}</b> Excess return {total[book] - total[against]:+.1f} percentage points against {other}, after costs, before tax. Up to {fmt_date(last)}, {days:,} session{'s' if days != 1 else ''}."
+    note(f"<b>{role}</b> Excess return {total[book] - total[against]:+.1f} percentage points against {other}, after costs, before tax. Up to {fmt_date(last)}, {sessions(days)}{" since the purchase" if kind == LIVE else ""}."
+         + (f" {ONLY_BOUGHT}" if quiet else "")
          + (f" <b>This is a backtest on past prices, not a live record.</b> {how_chosen(book)}" if kind == PAST else "")
          + (" The TRI counts dividends and the portfolio's figures leave out ordinary ones, so this benchmark is a little hard on the portfolio." if against == TRI else ""))
     fall, their_fall = record.worst_fall(track[book]), record.worst_fall(track[against])
     months = record.by_period(track, "Monthly")
+    whole = record.by_period(started, "Monthly")
     yearly = got.get("CAGR")
     write(ui.stat_row([
         ui.stat_card("Growth of ₹100", f"₹{track[book].iloc[-1]:,.1f}", note=f"{other}: ₹{track[against].iloc[-1]:,.1f}"),
         ui.stat_card("CAGR", f"{yearly[book]:+.1f}%", note=f"{other}: {yearly[against]:+.1f}%") if yearly is not None
         else ui.stat_card("1-day return", f"{got['1 day'][book]:+.1f}%", note=f"{other}: {got['1 day'][against]:+.1f}%", tone="up" if got["1 day"][book] > 0 else "down"),
-        ui.stat_card("Months beating benchmark", f"{int((months[book] > months[against]).sum())} of {len(months)}", note=f"against {other}"),
-        ui.stat_card("Max drawdown", f"{fall['fall']:.1f}%", note=f"{other}: {their_fall['fall']:.1f}%"),
-        ui.stat_card("Current drawdown", f"{fall['now']:.1f}%", note=f"peak {fmt_date(track[book].idxmax())}"),
+        ui.stat_card("Months beating benchmark", theme.DASH if quiet else f"{int((whole[book] > whole[against]).sum())} of {len(whole)}", note=f"against {other}"),
+        ui.stat_card("Max drawdown", theme.DASH if quiet else f"{fall['fall']:.1f}%", note="" if quiet else f"{other}: {their_fall['fall']:.1f}%"),
+        ui.stat_card("Current drawdown", theme.DASH if quiet else f"{fall['now']:.1f}%", note="" if quiet else f"peak {fmt_date(track[book].idxmax())}"),
     ]))
 
     colours = {book: charts.SERIES[0], against: charts.INK}
@@ -1243,7 +1285,7 @@ def _record_detail(track: pd.DataFrame, book: str, against: str, kind: str, past
     section("Growth of ₹100 and drawdown")
     draw([{"data": points(track, k), "name": SHORT.get(k, k), "color": c, "unit": "₹", "digits": 1, "dashed": k == against} for k, c in colours.items()]
          + [{"data": points(down, k), "name": f"{SHORT.get(k, k)}, drawdown", "color": c, "unit": "%", "digits": 1, "dashed": k == against, "pane": 1} for k, c in colours.items()], "record", 440)
-    if fall["fall"] < 0:
+    if fall["fall"] < 0 and not quiet:
         back = f"and was recovered by {fmt_date(fall['back'])}" if fall["back"] is not None else "and has not been recovered yet"
         note(f"The max drawdown, the deepest fall from a peak, ran from {fmt_date(fall['peak'])} to {fmt_date(fall['low'])} {back}.")
 
@@ -1298,7 +1340,8 @@ def _record_detail(track: pd.DataFrame, book: str, against: str, kind: str, past
 
 def _record_risk(track: pd.DataFrame, book: str, against: str, other: str, kind: str, past: pd.DataFrame | None) -> None:
     section("Statistical significance: skill or luck?")
-    check, days = record.lead_check(track, book, against), len(track) - 1
+    started = track.iloc[1:] if kind == LIVE else track              # the evening of the purchase is not a month
+    check, days = record.lead_check(started, book, against), len(started) - 1
     if check["months"] < 12:
         text = f"Too early to say: {check['months']} month{'s' if check['months'] != 1 else ''} recorded, and fewer than 12 tell you almost nothing."
         before = record.lead_check(past, book, against) if past is not None and book in past else {}
@@ -1312,14 +1355,14 @@ def _record_risk(track: pd.DataFrame, book: str, against: str, other: str, kind:
                 + (" But it was chosen after seeing these years, so the backtest flatters it. Only the live record can settle it." if kind == PAST else ""))
     note(text)
     if kind == LIVE and past is not None and book in past:
-        band = record.usual_range(past[book], days)
+        band = record.usual_range(past[book], days) if days else None
         if band:
             now = track[book].iloc[-1] - 100
             place = "inside" if band[0] <= now <= band[2] else "below" if now < band[0] else "above"
-            note(f"<b>Live against backtest:</b> after {days} session{'s' if days != 1 else ''}, the backtest stood between {band[0]:+.1f}% and {band[2]:+.1f}% in 8 cases out of 10. "
+            note(f"<b>Live against backtest:</b> after {sessions(days)}, the backtest stood between {band[0]:+.1f}% and {band[2]:+.1f}% in 8 cases out of 10. "
                  f"The live record is at {now:+.1f}%, {place} that range."
                  + (" The live list paid for both buying and selling on the first day, so it starts a little low." if book in live_test.RULES else ""))
-    if kind == LIVE and book in live_test.RULES:                         # the random lists exist only beside the live ones
+    if kind == LIVE and days and book in live_test.RULES:                # the random lists exist only beside the live ones
         rank = live_test.load()[1][f"{book}_rank"].iloc[-1]
         note(f"<b>Against random portfolios:</b> it beats {rank:.0f} of 100 portfolios of the same size picked at random.")
     numbers = record.risk(track, book, against)
@@ -1343,18 +1386,24 @@ def _record_stocks(book: str) -> None:
         note("It holds the same stocks as Surge, in smaller amounts when half is in cash. Choose Surge above to see them.")
         return
     if book in live_test.RULES:
-        picks, _, grown = live_test.load()
+        picks, recorded, grown = live_test.load()
+        quiet = recorded is not None and len(recorded) < 2
         made = None if grown is None else live_test.earned(picks, grown, book)
     else:
         key = "monthly" if book == MAIN else buy_list.BOOK if book == BUYS else VARIANTS[book][0]
+        quiet = data["track"] is not None and only_bought(data["track"])
         made = None if data["diary"] is None else climb.earned(data["diary"], key)
     if made is None or made.empty:
         return
     section("Contribution to return")
-    note(f"Percentage points (pp) each stock added to the total return of {made.sum():+.1f}%" + (". Trading costs have their own line." if climb.COSTS in made else ", after costs."))
-    cell = lambda s: "Trading costs" if s == climb.COSTS else ui.symbol_cell(s, COMPANY.get(s))  # noqa: E731
+    if quiet:
+        note(f"Nothing yet: no price has moved since the purchase. Trading costs took {-made.sum():.1f}%.")
+        made = made.iloc[:0]
+    else:
+        note(f"Percentage points (pp) each stock added to the total return of {made.sum():+.1f}%" + (". Trading costs have their own line." if climb.COSTS in made else ", after costs."))
+    cell = lambda s: "Trading costs" if s == climb.COSTS else stock_cell(s)  # noqa: E731
     best, worst = made[made > 0].head(6), made[made < 0].iloc[::-1].head(6)
-    for column, title, part in zip(st.columns(2, gap="large"), ("Top contributors", "Top detractors"), (best, worst)):
+    for column, title, part in [] if quiet else zip(st.columns(2, gap="large"), ("Top contributors", "Top detractors"), (best, worst)):
         with column:
             write(f'<div class="ws-h3">{title}</div>' + (ui.table([("Stock", False), ("Contribution (pp)", True)], [[cell(s), ui.signed(f"{v:+.2f}", v)] for s, v in part.items()], title)
                                                          if len(part) else '<div class="ws-note">None.</div>'))
@@ -1392,7 +1441,7 @@ def page_surge_scores() -> None:
     for r in shown.head(200).itertuples():
         change = r.score - r.score_before
         rows.append([
-            ui.symbol_cell(r.symbol, COMPANY.get(r.symbol)), str(r.place), f"<b>{r.score:.2f}</b>",
+            stock_cell(r.symbol), str(r.place), f"<b>{r.score:.2f}</b>",
             theme.DASH if pd.isna(change) else ui.signed(f"{change:+.2f}", change), ui.signed(f"{r.gain * 100:+.0f}%", r.gain),
             "Intact" if r.trend_ok else '<span class="down">Broken</span>', ui.stage_cell(stage.get(r.symbol)),
         ])
@@ -1428,7 +1477,7 @@ def page_surge_portfolio() -> None:
         ranked = (table if data["first"] is None else data["first"]).set_index("symbol")
         first = climb.choose(ranked, "monthly", set())[1][: climb.SIZE]
         section("Initial holdings: 20 stocks")
-        rows = [[ui.symbol_cell(s, COMPANY.get(s)), "5%", f"<b>{ranked.at[s, 'score']:.2f}</b>",
+        rows = [[stock_cell(s), "5%", f"<b>{ranked.at[s, 'score']:.2f}</b>",
                  ui.signed(f"{ranked.at[s, 'gain'] * 100:+.0f}%", ranked.at[s, "gain"])] for s in first]
         write(ui.table([("Stock", False), ("Weight", True), ("Score", True), ("1-year return", True)], rows, "Initial holdings"))
     else:
@@ -1439,22 +1488,22 @@ def page_surge_portfolio() -> None:
             for k in names))
         section("Growth of ₹100", "Full track record", ui.query_href(view="Track record", list="Surge"))
         draw([{"data": points(track, k), "name": names[k], "color": c, "dashed": k == "all"} for k, c in colours.items()], "climb", 340)
-        fall = (track["monthly"] / track["monthly"].cummax() - 1).min() * 100
-        note(f"As of {fmt_date(track.index[-1])}. Max drawdown: {fall:.1f}%. Next rebalance: {next_rebalance(track.index[-1])}.")
+        fall = ONLY_BOUGHT if only_bought(track) else f"Max drawdown: {record.worst_fall(track['monthly'])['fall']:.1f}%."
+        note(f"As of {fmt_date(track.index[-1])}. {fall} Next rebalance: {next_rebalance(track.index[-1])}.")
         mine = held[(held["book"] == "monthly") & (held["symbol"] != climb.CASH)]
         place = {s: i for i, s in enumerate(table["symbol"], start=1)}
         section(f"Current holdings: {len(mine)} stocks")
         write(ui.table(
             [("Stock", False), ("Bought", False), ("Weight", True), ("Return", True), ("Score rank", True)],
-            [[ui.symbol_cell(r.symbol, COMPANY.get(r.symbol)), fmt_date(r.bought), f"{r.value / now['monthly'] * 100:.1f}%",
+            [[stock_cell(r.symbol), fmt_date(r.bought), f"{r.value / now['monthly'] * 100:.1f}%",
               percent((r.value / r.amount - 1) * 100), str(place.get(r.symbol, theme.DASH))] for r in mine.sort_values("value", ascending=False).itertuples()],
-            "Current holdings", hide=(1,), help=("", "", "Share of the portfolio's value", "Since it was bought, before costs", "Its place in the Surge scores today")))
+            "Current holdings", hide=(1,), help=("", "", "Share of the portfolio's value", "Since it was bought, before costs", f"Its place in the Surge scores of the last finished week, to {fmt_date(table['week'].iloc[0])}")))
         done = trades[trades["book"] == "monthly"].sort_values("sold", ascending=False)
         if len(done):
             section(f"Closed trades: {len(done)}, win rate {(done['gain'] > 0).mean() * 100:.0f}%")
             write(ui.table(
                 [("Stock", False), ("Bought", False), ("Sold", False), ("Return after costs", True)],
-                [[ui.symbol_cell(r.symbol, COMPANY.get(r.symbol)), fmt_date(r.bought), fmt_date(r.sold), percent(r.gain * 100)] for r in done.head(100).itertuples()],
+                [[stock_cell(r.symbol), fmt_date(r.bought), fmt_date(r.sold), percent(r.gain * 100)] for r in done.head(100).itertuples()],
                 "Closed trades", hide=(1,)))
     section("How it works")
     note("The portfolio holds up to 20 of the strongest Surge stocks in equal amounts when bought. It is rebalanced once a month: ranked at the close of the second-last trading day and traded at the close of the last. "
@@ -1491,7 +1540,7 @@ def page_buy_portfolio() -> None:
         first = data["first"][data["first"]["buy"]]
         section(f"Initial holdings: {buy_list.SIZE} stocks")
         write(ui.table([("Stock", False), ("Weight", True), ("RS on 30 Dec", True)],
-                       [[ui.symbol_cell(s, COMPANY.get(s)), "5%", f"<b>{r:.0f}</b>"] for s, r in first["rs"].head(buy_list.SIZE).items()], "Initial holdings"))
+                       [[stock_cell(s), "5%", f"<b>{r:.0f}</b>"] for s, r in first["rs"].head(buy_list.SIZE).items()], "Initial holdings"))
         note(f"The 20 with the highest RS of the {len(first)} BUY stocks at the 30 Dec 2026 close. " + shared_with_surge(list(first.index[:buy_list.SIZE])))
     else:
         now = track.iloc[-1]
@@ -1502,12 +1551,13 @@ def page_buy_portfolio() -> None:
             ui.stat_card(names[k], f"{now[k] - 100:+.1f}%", note=notes[k], swatch=colours[k], tone="up" if now[k] > 100 else "down" if now[k] < 100 else "") for k in names))
         section("Growth of ₹100", "Full track record", ui.query_href(view="Track record", list=BUYS))
         draw([{"data": points(track, k), "name": names[k], "color": c, "dashed": k == "all"} for k, c in colours.items()], "buys", 340)
-        note(f"As of {fmt_date(track.index[-1])}. Max drawdown: {record.worst_fall(track[buy_list.BOOK])['fall']:.1f}%. Next check: after the last close of the week ending {fmt_date(climb.friday(track.index[-1]))}.")
+        fall = ONLY_BOUGHT if only_bought(track) else f"Max drawdown: {record.worst_fall(track[buy_list.BOOK])['fall']:.1f}%."
+        note(f"As of {fmt_date(track.index[-1])}. {fall} Next check: after the last close of the week ending {fmt_date(climb.friday(track.index[-1]))}.")
         mine = held[held["symbol"] != climb.CASH].sort_values("value", ascending=False)
         section(f"Current holdings: {len(mine)} stocks")
         write(ui.table(
             [("Stock", False), ("Bought", False), ("Weight", True), ("Return", True), ("RS now", True)],
-            [[ui.symbol_cell(r.symbol, COMPANY.get(r.symbol)), fmt_date(r.bought), f"{r.value / now[buy_list.BOOK] * 100:.1f}%", percent((r.value / r.amount - 1) * 100),
+            [[stock_cell(r.symbol), fmt_date(r.bought), f"{r.value / now[buy_list.BOOK] * 100:.1f}%", percent((r.value / r.amount - 1) * 100),
               fmt_rs(rs.get(r.symbol))] for r in mine.itertuples()],
             "Current holdings", hide=(1,), help=("", "", "Share of the portfolio's value", "Since it was bought, before costs", f"Sold if below {buy_list.SELL_RS} at the week's last close")))
         note(shared_with_surge(list(mine["symbol"])))
@@ -1515,7 +1565,7 @@ def page_buy_portfolio() -> None:
         if len(done):
             section(f"Closed trades: {len(done)}, win rate {(done['gain'] > 0).mean() * 100:.0f}%")
             write(ui.table([("Stock", False), ("Bought", False), ("Sold", False), ("Return after costs", True)],
-                           [[ui.symbol_cell(r.symbol, COMPANY.get(r.symbol)), fmt_date(r.bought), fmt_date(r.sold), percent(r.gain * 100)] for r in done.head(100).itertuples()],
+                           [[stock_cell(r.symbol), fmt_date(r.bought), fmt_date(r.sold), percent(r.gain * 100)] for r in done.head(100).itertuples()],
                            "Closed trades", hide=(1,)))
     section("How it works")
     past = data["past"]
@@ -1532,7 +1582,7 @@ def page_buy_portfolio() -> None:
 
 # --- Guide ------------------------------------------------------------------
 ACTION_RULES = (
-    ("BUY★", "Stage 2, RS 80 or more, above the 50-DMA, and within 5% of a breakout from the last 10 sessions"),
+    ("BUY★", "Stage 2, RS 80 or more, above the 50-DMA, and 0 to 5% above the pivot of a breakout from the last 10 sessions, with no other breakout in the 10 before"),
     ("BUY", "Stage 2, RS 80 or more, above the 50-DMA"),
     ("HOLD", "Stage 2 with RS 50 to 79; or RS 80 or more in Stage 3 or below the 50-DMA"),
     ("WAIT", "Stage 2 with RS below 50, or too little history"),

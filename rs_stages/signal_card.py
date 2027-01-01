@@ -197,6 +197,22 @@ def caution_note(row: Any) -> str:
     return ""
 
 
+#: The close is this far or more below the close two sessions before: docs/research/SUDDEN_FALL_RESULTS_2027-01-01.md.
+SUDDEN_FALL_PCT = -20.0
+
+
+def sudden_fall_note(two_sessions_pct: Any, action: Any) -> str:
+    """Say that a stock the label still calls strong has just fallen very fast. The label itself does not look at speed."""
+    fall = _num(two_sessions_pct)
+    if not fall <= SUDDEN_FALL_PCT or str(action) not in {"HOLD", "BUY", "BUY★"}:
+        return ""
+    return (
+        f"The price fell {-fall:.0f}% in two sessions. {action} comes from the stage, RS and the 50-DMA, and none of them looks at how fast a stock falls. "
+        "In our tests, stocks with this label that fell 20% or more in two sessions did 4 to 9 percentage points worse than the others over the "
+        "next three months. Larger falls were too rare to judge. Find out why it fell before you rely on the label."
+    )
+
+
 def weinstein_line(row: Any) -> str:
     """Weinstein's own reading alone: the stage."""
     stage = _stage(row.get("Stage"))
@@ -313,12 +329,12 @@ def oneil_checklist(row: Any) -> list[tuple[str, bool | None]]:
         ("Up/down volume above 1.3 confirms accumulation (IBD's own mark is 1.0)", _passes(ud, ud > UD_CONFIRM)),
     ]
     if "In_Buy_Range" in row.index:
-        items.append(("Within 5% above the pivot of a fresh breakout (last 10 sessions, none in the 10 before)", bool(row.get("In_Buy_Range"))))
+        items.append(("In Stage 2, within 5% above the pivot of a fresh breakout (last 10 sessions, none in the 10 before)", bool(row.get("In_Buy_Range"))))
     if "RS_Line_At_High" in row.index:
-        items.append(("RS line at a 52-week high", answer(row, "RS_Line_At_High")))
+        items.append(("RS line at a 52-week high, or within 0.5% of it", answer(row, "RS_Line_At_High")))
     if "RS_Line_NH_Before_Price" in row.index:
         items.append(
-            ("RS line at a new high before price", answer(row, "RS_Line_NH_Before_Price"))
+            ("RS line at a new high before price (price at least 5% below its own high)", answer(row, "RS_Line_NH_Before_Price"))
         )
     return items
 

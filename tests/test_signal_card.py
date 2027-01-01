@@ -270,8 +270,8 @@ def test_oneil_checklist_gains_two_items_when_the_rs_line_is_published():
     checklist = oneil_checklist(row)
     assert len(checklist) == 5
     by_label = dict(checklist)
-    assert by_label["RS line at a 52-week high"] is True
-    assert by_label["RS line at a new high before price"] is False
+    assert by_label["RS line at a 52-week high, or within 0.5% of it"] is True
+    assert by_label["RS line at a new high before price (price at least 5% below its own high)"] is False
 
 
 def test_oneil_checklist_marks_match_the_same_thresholds_signal_rows_uses():
