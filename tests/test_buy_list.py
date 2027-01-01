@@ -175,7 +175,7 @@ def started(monkeypatch):
 
 def test_the_pages_once_it_has_begun(started):
     page = words(_open("BUY portfolio"))
-    assert "Current holdings: 20 stocks" in page and "Closed trades: 1, win rate 100%" in page and "Next check" in page
+    assert "Current holdings: 20 stocks" in page and "Closed trades: 1, win rate 100%" in page and ("Next check" in page or "last close is in" in page)
     at = AppTest.from_file(ENTRYPOINT, default_timeout=30)
     at.query_params["view"], at.query_params["list"] = "Track record", "BUY list"
     at.run()

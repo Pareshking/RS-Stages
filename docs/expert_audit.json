@@ -1,5 +1,5 @@
 {
- "session": "2026-12-31",
+ "session": "2027-01-01",
  "files": {
   "rs_stages/actions.py": "986a1357276047d803a260eeab1fdef2acc119dfd00149c0188bac30983aa69e",
   "rs_stages/buy_list.py": "220a0159377e463e817dd4485510385166be5c89dd3e4968728624103fd1debd",
@@ -13,6 +13,9 @@
   "rs_stages/quant.py": "948903cc4b6e2b43209d7cb357c67fdaff8563567765949ee11f6471d8072a2d",
   "rs_stages/record.py": "a28434bedbb353c9c499d9375bbeb92eae347a7f6572b5cbd6808ee75212b894",
   "rs_stages/screener.py": "46efe48942ae048ca5ac5826d143c22c6e9dc08ff36dc0de244ffec1d4de9964",
-  "rs_stages/signal_card.py": "d0b6ae9ec3e03181a77c4557b869fccab6f2e14ea68aab36e1999d6b607767cf"
+  "rs_stages/signal_card.py": "014ccb0ed74bf4cc1f3923c4aef0045787cc458c56139fbdb4dc99beb7679e1f",
+  "scripts/climb_update.py": "ec1dc7241700d103d57592e2273cfdf6cf7e594ce9d5335b9a8f74a5c95c903d",
+  "scripts/buy_list_update.py": "7bf04264b7dd556e42f5aaed07fbcd2f4daf7d3b0230b0e9531b754808393bd3",
+  "scripts/live_test_update.py": "da1dbff6a52e2b33801d60b026fdb257572969f974b75761d7d9c574b39f9c29"
  }
 }

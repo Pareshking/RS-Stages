@@ -95,3 +95,25 @@ Open, for the owner, worst first:
 | 9 | A price corrected after a session is recorded raises a false alarm until the next session | No |
 
 Not checked: a real phone, the reason for CUPID's fall, corporate actions against an official list.
+
+## 2027-01-01 — Full expert audit (after D-2.7.7 and D-2.7.8)
+
+Four experts, frozen inputs, commit 9f0a6de. **No wrong published number.** All 750 closes match NSE's, the 1,042 Live test results, 103,500 table cells, 196 breadth days and 732 Surge scores were worked out again and match, and no past price changed.
+The portfolios were rebuilt to 0.00001. The faults were in the code of D-2.7.7 and D-2.7.8 itself.
+
+| # | Finding | What was done |
+|---|---|---|
+| 1 | The sudden-fall warning compared the last close with the one two sessions before, so CUPID's would have gone the next day, although the test behind it looks at 63 sessions. A fall of exactly 20% was missed by rounding | Fixed: it stays 63 sessions and gives the date |
+| 2 | The nightly check gave two false alarms, both shown with planted data: a price corrected after a sale, and a suspended stock | Fixed: "worth a look" |
+| 3 | The nightly check missed: a wrong purchase on an earlier day when one run adds two, empty cells, a sale written twice, a part sale below the 15% cap, a missing book, wrong Surge scores or week, an Action that does not fit its row, a wrong index with dividends, a changed holiday list. The three update scripts were not among the formula files | Fixed, each with a test |
+| 4 | The website: a symbol in small letters opened another stock; live drawdowns began with the trading costs; a part month counted as a month; "Next check" named a week already over; the week behind "Score rank" was only in a tooltip; the Guide's buy range left out two limits; Growth hovers were rounded to fewer places than the tables | Fixed |
+| 5 | The results of the sudden-fall test did not explain why gap and t can differ in sign, and said "swing more" without a measurement | Text corrected |
+| 6 | GENUSPOWER: a demerger on 6 Feb 2026 is not adjusted in Paresh's file. Earlier closes are 1.87% too high (rechecked: a constant step against Screener's), so the 12-month return reads -24.06% and not -22.64%, and RS 17 and not about 18 | Left: the fix belongs in Paresh's repository |
+| 7 | "Action changed" on What changed leaves out the 50-day average, and "RS line at a new high before price" leaves out its 0.5% tolerance | Left for the next change of a formula file, because each such change needs a new full audit |
+| 8 | The specification says 200 sessions for a 52-week high; the code needs the full 52 weeks (8 new listings show a dash) | Left: the code is the stricter |
+
+Still not seen by the nightly check: a price corrected the same night for a Live test stock outside the index is reported as wrong; the daily table of a Live test day that is not the newest; an index stock renamed before Paresh's list of new names has it.
+
+Due at the close of Mon 4 Jan, ranked at the close of 1 Jan: Surge weekly sells CUPID (place 52) and buys GRWRHITECH (place 18); BUY does nothing (its lowest RS is 95); Surge waits for 29 Jan.
+
+Not checked: a real phone, the reason for CUPID's fall, corporate actions against an official list, the inputs of the S1 to S6 backtests.

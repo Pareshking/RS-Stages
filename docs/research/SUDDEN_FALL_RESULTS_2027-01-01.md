@@ -4,6 +4,8 @@ Plan: SUDDEN_FALL_PLAN_2027-01-01.md. Script: `scripts/sudden_fall.py`. **Nothin
 
 ## The label
 Stocks labelled HOLD, BUY or BUY★ at the close of the fall, from the next session's close, against the others with such a label that day. Gap in percentage points.
+"Gap" is the average over cases; "t by month" first averages within each month, so a month with many falls counts once. That is why the two can have opposite signs (30%, 1999-2009: most cases fell in a few good months).
+The three labels are pooled. Against HOLD stocks alone the gap is a little wider, about -10 points, by the audit of 1 Jan 2027.
 
 | Fall | List | Cases (months) | Next 63 sessions: own return | Gap | t by month | Gap after 252 |
 |---|---|---|---|---|---|---|
@@ -17,7 +19,7 @@ Stocks labelled HOLD, BUY or BUY★ at the close of the fall, from the next sess
 - The mark needed a gap below -3 points on all three lists. 30% falls gave +5.4 on the early list and two cases on the newest, so it fails. The plan expected that.
 - **20% falls would have met it on all three lists.** That was a neighbour, not the rule being tested, so it is a reason for a warning and not for a new label. The stocks did not go on to lose much; they stopped keeping up.
 - In the first week they did better than the others on two of the three lists, so selling the next day is not obviously right.
-- The t-statistics treat months as separate although the 63 and 252 sessions overlap, so they look stronger than they are. Most of these stocks also swing more than the others; that was not separated out.
+- The t-statistics treat months as separate although the 63 and 252 sessions overlap, so they look stronger than they are. Such stocks probably swing more than the others anyway; that was not measured, so part of the gap may come from it.
 
 ## The portfolios
 Middle of 20 pairs with a random fifth of the stocks left out, CAGR in points, for "30% in 2, no buying, sells".

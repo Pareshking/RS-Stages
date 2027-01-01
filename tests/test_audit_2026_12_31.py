@@ -102,7 +102,7 @@ def test_planted_trading_faults_are_found(books):
     assert "not equal parts" in found(books, diary=diary.assign(value=diary["value"] + np.where(diary.index == mine[0], 1, 0) - np.where(diary.index == mine[1], 1, 0)))
     assert "every recorded day" in found(books, diary=diary.iloc[:0])
     assert "trades file differ" in found(books, trades=trades.iloc[:0])
-    assert "closed trades does not match" in found(books, trades=trades.assign(gain=trades["gain"] + .01))
+    assert "closed trades does not match" in found(books, trades=trades.assign(gain=trades["gain"] + .01), fresh=list(track.index[1:]))
     assert "'half' should be" in found(books, track=track.assign(half=track["half"] + .1))
     assert "'nifty500' should be" in found(books, track=track.assign(nifty500=track["nifty500"] + .1))
     assert "not for trading" in " ".join(c.check_trades(diary, trades, books["held"], track, {b: {day} for b in ("monthly", "weekly")}, climb.COST, "Surge"))
