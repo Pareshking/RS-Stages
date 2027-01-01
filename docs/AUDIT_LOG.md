@@ -74,3 +74,24 @@ For the owner (4, 5 and 7 fixed on 31 Dec, D-2.7.6; 6 and 8 left as they are):
 6. The Live test needs NSE's file for four stocks (ASIANTILES, BIRLACABLE, MANOMAY, MARKOLINES), so a refusal delays that update to the next run. A stock without a price on 31 Dec would stay at its starting value.
 7. Small: VEDPOWER's VCP says "No" where its stage is unknown; the VCP text omits two limits; "t-statistic 2.0" beside a bar of 2 is really 1.965; Today's portfolio line leaves out BUY; "23% to 37%" is 23.5% to 36.8%.
 8. 29 Oct 2027 is an NSE holiday with an hour of evening trading. It counts as a trading day here because it has a close, so Surge would trade at that close.
+
+## 2026-12-31 — Full expert audit (after D-2.7.6, first live day)
+
+Four experts, frozen inputs, commit 9647985. No wrong price, calculation, label, purchase, cost or recorded value. Surge, Surge weekly and BUY bought exactly their published lists at NSE's 31 Dec closes; about 80,000 values on the live site match.
+Fixed with this record: the nightly check stopped when the chart file was missing for the seconds in which it is replaced (HTTP 404); it now looks again.
+
+Open, for the owner, worst first:
+
+| # | Finding | Rechecked |
+|---|---|---|
+| 1 | A link to a stock outside the 750 opens another stock (Ather Energy that night) without a word: 114 of the 255 links in the Live test lists, and the contribution tables of S1 to S6 | Yes |
+| 2 | The nightly check does not verify purchases: a wrong stock, missing costs or a deleted trades file would pass. It also compares only the last two saves of each file | Code read |
+| 3 | "Score rank" on Surge portfolio says today but is from the last finished week (24 Dec); SONACOMS shows 30, and was 18 when chosen | Yes |
+| 4 | Day-one figures that are only costs read as results: "0 of 100", "0 of 1 months", drawdown, detractors, "below" the backtest range. December counts as a full month in the significance test | Page read |
+| 5 | "Nifty 500 +0.0%" on the buying day is explained on one page only | Page read |
+| 6 | Rules told in part: trend health out of 5 for 18 new listings, "RS line at a new high before price" (5% limit), "RS line at a 52-week high" (0.5% tolerance), "Stage 1 ready" (-0.10%), VCP on All stocks (0.60 and 0.80), BUY★ (no other breakout) | No |
+| 7 | Today names Surge alone once results are live; BUY and the Live test results are not named together | Page read |
+| 8 | CUPID fell from 379.30 to 198.15 in two sessions, all real trading, and reads HOLD, "a leader pulling back". The rule has no limit for a sudden fall. Surge weekly bought it, as its list required | Yes |
+| 9 | A price corrected after a session is recorded raises a false alarm until the next session | No |
+
+Not checked: a real phone, the reason for CUPID's fall, corporate actions against an official list.
