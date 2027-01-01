@@ -858,3 +858,9 @@ sessions (D-2.7.8). (9) A price corrected after it was recorded is "worth a look
 
 CUPID lost 48% in two sessions and still read HOLD, so the owner asked for a limit to be tested. Falls of 30% in two sessions were too rare to judge (2 on the Total Market since 2021, 5 on the Nifty 500 since 2010), and neither selling after such a fall nor
 refusing to buy helped the portfolios by the mark set in advance (docs/research/SUDDEN_FALL_RESULTS_2027-01-01.md). Labels and portfolios keep their rules. Falls of 20% were followed by three weaker months than other stocks with the same label had, on all three lists, so the stock page says so.
+
+### D-2.7.9 — The faults of the 1 Jan 2027 audit, fixed
+
+Found in D-2.7.7 and D-2.7.8 (docs/AUDIT_LOG.md, 2027-01-01). The sudden-fall warning stays on the stock page for 63 sessions, the stretch that was tested, with the date of the fall. Live drawdowns count from the evening of the purchase and only whole months count as months.
+The nightly check no longer calls a later price correction or a suspended stock wrong, checks the choices of every day a run adds, and looks for empty cells, double sales, wrong scores, Actions and index values. The three update scripts now count as formula files.
+Two wording faults sit in formula files and wait for the next change there. No label, RS, stage, score or portfolio changes.

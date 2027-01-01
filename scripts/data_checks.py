@@ -20,16 +20,17 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from rs_stages import buy_list, climb, live_test, prices  # noqa: E402
+from rs_stages import actions, buy_list, climb, live_test, prices  # noqa: E402
 from rs_stages.ui.loaders import PANEL_URL  # noqa: E402
 
 FORMULAS = [f"rs_stages/{n}.py" for n in ("actions", "buy_list", "climb", "data", "live_test", "market", "movers", "pipeline", "prices", "quant", "record", "screener",
-                                         "signal_card")]
+                                         "signal_card")] + [f"scripts/{n}_update.py" for n in ("climb", "buy_list", "live_test")]
 AUDITED = "docs/expert_audit.json"          # the formula files as the experts last saw them
 APPENDED = ("live_test/track.csv", "live_test/daily.csv", "clean_climb/track.csv", "clean_climb/diary.csv", "clean_climb/trades.csv", "buy_list/track.csv", "buy_list/diary.csv",
             "buy_list/trades.csv", "data/nifty500_tri.csv", "clean_climb/first_list.csv", "buy_list/first_list.csv")
 RESTARTED = "2026-12-30T03:00:00Z"          # the owner's restart of every portfolio; what was saved before it is not compared
-FROZEN = {"clean_climb/first_list.csv": "9b5fafb2f6dc0226b5c802c4b2283e144fe66352d95d5198273b1a84fe59752d",
+FROZEN = {"data/nse_holidays.csv": "40b0ea4ec12d870be60fd3bd4ea18895fbfd0f357db371a382f2fb0a0944c16c",         # moves the monthly trade; new hash when a year is added
+          "clean_climb/first_list.csv": "9b5fafb2f6dc0226b5c802c4b2283e144fe66352d95d5198273b1a84fe59752d",
           "buy_list/first_list.csv": "11c6a17022b0e031924536731467834e6ac2da23591a79926be12cffc9452d24",
           "clean_climb/past.csv": "d86b1a6b17966a5bbeb249f8409c2d0610d7b0af4b3d69ab67022b1fd4ba7edd", "buy_list/past.csv": "ce5c19b35991806119c66b405082884d9acb94765a7968c1ae8a022b7c074a5d", "live_test/past.csv": "ab0caa04ea71eb009be9672adb75db9e6ada299adf5e60e3f10010f6b5e20631",
           "live_test/picks.csv": "afb19c27abc7f2dd8e4682c0f46fef3f845f2887d6f6b64b2630a0cf978d0322", "live_test/universe.csv": "ef9ac66f3bc9072c239a0d8da8353fb700139f2c8fcf3453f4e7e5cb7116f81e"}
@@ -58,11 +59,13 @@ def check_research(now: pd.DataFrame, before: pd.DataFrame, universe: list[str],
     names = now["Symbol"]
     if names.duplicated().any() or set(names) != set(universe):
         wrong.append(f"The main table and the index list differ: {some(sorted(set(names) ^ set(universe)) or names[names.duplicated()])}.")
-    if late := list(names[pd.to_datetime(now["Date"]) != session]):
+    if still := list(names[(pd.to_datetime(now["Date"]) < session) & ~names.isin(printed.index)]):          # suspended: it keeps its last day
+        look.append(f"Did not trade on {session.date()}, so the last close is shown: {some(still)}.")
+    if late := list(names[(pd.to_datetime(now["Date"]) != session) & ~names.isin(still)]):
         wrong.append(f"{len(late)} stocks are not on {session.date()}: {some(late)}.")
     t = now.drop_duplicates("Symbol").set_index("Symbol")
     nse = printed.reindex(t.index)
-    if absent := list(t.index[nse.isna()]):
+    if absent := [s for s in t.index[nse.isna()] if s not in still]:
         look.append(f"Not in NSE's file for {session.date()}: {some(absent)}.")
     if off := list(t.index[(t["Close"] / nse - 1).abs() > 0.0005]):
         wrong.append(f"The close differs from NSE's for {len(off)} stocks: {some(off)}.")
@@ -84,7 +87,8 @@ def check_panel(dates: pd.DatetimeIndex, symbols: list[str], close: np.ndarray, 
     wrong, look = [], []
     last = pd.Series(close[-1], symbols, dtype=float)
     table = now.set_index("Symbol")["Close"]
-    if off := list(table.index[~((last.reindex(table.index) / table - 1).abs() < 1e-5)]):
+    idle = last.reindex(table.index).isna() & (pd.to_datetime(now.set_index("Symbol")["Date"]) < session)
+    if off := list(table.index[~((last.reindex(table.index) / table - 1).abs() < 1e-5) & ~idle]):
         wrong.append(f"The chart prices and the main table differ for {some(off)}.")
     move = pd.Series(close[-1] / close[-2] - 1, symbols, dtype=float).dropna()
     if len(big := move[move.abs() > BIG_MOVE]):
@@ -176,9 +180,17 @@ def check_trades(diary: pd.DataFrame, trades: pd.DataFrame, held: pd.DataFrame, 
             if len(bought) and (bought.max() - bought.min() > 1e-3 or bought.max() > whole / climb.SIZE * 1.01):
                 wrong.append(f"{where}: the purchases are not equal parts of about one in {climb.SIZE}: {some(f'{s} {v:.3f}' for s, v in bought.items())}.")
             sold = {s for s in left.index if value.at[day, s] == 0}
+            if cut := [s for s in left.index if s not in sold and not (name == "Surge" and abs(value.at[day, s] / (climb.CAP * whole) - 1) < 0.005)]:
+                wrong.append(f"{where}: {some(cut)} sold in part, and not down to {climb.CAP:.0%} of the portfolio.")
             written = trades[(trades["book"] == book) & (trades["sold"] == day)]
             if sold != set(written["symbol"]):
                 wrong.append(f"{where}: sold in the diary and in the trades file differ: {some(sorted(sold ^ set(written['symbol'])))}.")
+        mine = trades[trades["book"] == book]
+        if mine.duplicated(["symbol", "sold"]).any():
+            wrong.append(f"{name}, '{book}': the same sale is written twice: {some(mine.loc[mine.duplicated(['symbol', 'sold']), 'symbol'])}.")
+        owned = held[(held["book"] == book) & (held["symbol"] != climb.CASH)]
+        if (early := ~owned["bought"].isin(track.index[1:])).any():
+            wrong.append(f"{name}, '{book}': bought on a day that is not in the record: {some(owned.loc[early, 'symbol'])}.")
         if extra := sorted({f"{d:%Y-%m-%d}" for d in trades.loc[trades["book"] == book, "sold"]} - {f"{d:%Y-%m-%d}" for d in value.index}):
             wrong.append(f"{name}, '{book}': trades on days the diary does not have: {some(extra)}.")
         last = value.iloc[-1]
@@ -188,13 +200,16 @@ def check_trades(diary: pd.DataFrame, trades: pd.DataFrame, held: pd.DataFrame, 
     return wrong
 
 
-def check_gains(trades: pd.DataFrame, close: pd.DataFrame, cost: float, name: str) -> list[str]:
-    """Each closed trade's return, from the closes of its two days."""
+def check_gains(trades: pd.DataFrame, close: pd.DataFrame, cost: float, name: str, fresh: set, look: list[str]) -> list[str]:
+    """Each closed trade's return, from the closes of its two days. An older one was right when it was saved, so a gap now means a corrected price."""
     if trades.empty:
         return []
     real = trades[[r.symbol in close and r.bought in close.index and r.sold in close.index for r in trades.itertuples()]]
     due = np.array([close.at[r.sold, r.symbol] / close.at[r.bought, r.symbol] for r in real.itertuples()]) * (1 - cost) / (1 + cost) - 1
-    off = real.loc[np.abs(real["gain"].to_numpy(float) - due) > 0.001, "symbol"]
+    bad = real[np.abs(real["gain"].to_numpy(float) - due) > 0.001]
+    off = bad.loc[bad["sold"].isin(fresh), "symbol"]
+    if len(old := bad.loc[~bad["sold"].isin(fresh), "symbol"]):
+        look.append(f"{name}: prices behind closed trades were corrected after the sale: {some(old)}. The recorded returns stay.")
     return [f"{name}: the return of closed trades does not match the closes: {some(off)}."] if len(off) else []
 
 
@@ -211,18 +226,62 @@ def holdings_on(diary: pd.DataFrame, book: str, day: pd.Timestamp) -> set[str]:
     return set(rows["symbol"]) - {climb.CASH, climb.COSTS}
 
 
-def check_benchmarks(track: pd.DataFrame, index: pd.Series, close: pd.DataFrame, names: list[str] | None, cost: float, name: str) -> list[str]:
+def check_benchmarks(track: pd.DataFrame, index: pd.Series, close: pd.DataFrame, names: list[str] | None, cost: float, name: str, fresh: list) -> list[str]:
     """The lines a portfolio is compared with: the Nifty 500 from the day of the purchase, and `names` bought once in equal amounts."""
-    wrong, (bought, now) = [], (track.index[1], track.index[-1])
-    due = {"nifty500": 100 * index[now] / index[bought]}
-    if names is not None:
-        px = close.ffill()
-        names = [s for s in names if s in px]
-        due["all"] = 100 / (1 + cost) * (px.loc[now, names] / px.loc[bought, names]).mean()
-    for line, value in due.items():
-        if abs(value - track[line].iloc[-1]) > 0.02:
-            wrong.append(f"{name}: '{line}' should be {value:.4f}, the record says {track[line].iloc[-1]:.4f}.")
+    wrong, bought, px = [], track.index[1], close.ffill()
+    for now in fresh:
+        due = {"nifty500": 100 * index[now] / index[bought]}
+        if names is not None:
+            there = [s for s in names if s in px]
+            due["all"] = 100 / (1 + cost) * (px.loc[now, there] / px.loc[bought, there]).mean()
+        for line, value in due.items():
+            if abs(value - track.at[now, line]) > 0.02:
+                wrong.append(f"{name}: '{line}' should be {value:.4f} on {now.date()}, the record says {track.at[now, line]:.4f}.")
     return wrong
+
+
+def check_blank(name: str, table: pd.DataFrame) -> list[str]:
+    """An empty cell passes every comparison, so it is looked for by itself."""
+    empty = table.isna()
+    return [f"{name}: empty values in {some(table.columns[empty.any()])}."] if empty.any().any() else []
+
+
+def check_scores(table: pd.DataFrame, past: pd.DataFrame, listed: list[str], session: pd.Timestamp) -> tuple[list[str], list[str]]:
+    """The published Surge scores: of the last finished week, and the same when worked out again. When Friday is a holiday the week
+    ends with Thursday's prices, but the update counts it only once the Friday has passed, so then either week is right."""
+    whole, end, week = climb.complete(past.loc[:session], sorted(listed)), climb.friday(session), pd.Timestamp(table["week"].iloc[0])
+    due = {whole.index[-1]} if session == end else {whole.index[[climb.friday(d) < end for d in whole.index]][-1]}
+    if not len(pd.bdate_range(session + pd.Timedelta(days=1), end).difference(climb._closed())):
+        due.add(whole.index[-1])
+    if week not in due or table["week"].nunique() != 1:
+        return [f"The Surge scores are for the week to {week.date()}, not {max(due).date()}."], []
+    again = climb.scores(whole, week).reindex(sorted(listed))["score"].dropna()
+    gap = (table.set_index("symbol")["score"] - again).abs()
+    off = list(gap.index[~(gap < 0.001)])
+    if len(off) > 0.01 * len(again):
+        return [f"The Surge scores differ for {len(off)} stocks when worked out again: {some(off)}."], []
+    return [], [f"The Surge scores of {some(off)} differ when worked out again: a corrected price, or a change in the index?"] if off else []
+
+
+def check_labels(now: pd.DataFrame, past: pd.DataFrame, session: pd.Timestamp) -> list[str]:
+    """RS from the closes again, and each Action from the row it stands in."""
+    wrong, t = [], now.drop_duplicates("Symbol").set_index("Symbol")
+    rs = buy_list.signals(past, sorted(t.index), session)["rs"].reindex(t.index)
+    known = rs.notna() & t["RS_Score"].notna()
+    if (off := (rs - t["RS_Score"])[known].abs() > 1).any():
+        wrong.append(f"RS differs when worked out again for {some(off.index[off])}.")
+    due = t.apply(actions.action_for, axis=1)
+    if (off := due != t["Action"]).any():
+        wrong.append(f"The Action does not follow from the stage and RS beside it: {some(t.index[off])}.")
+    return wrong
+
+
+def check_tri(tri: pd.Series, index: pd.Series) -> list[str]:
+    """Dividends add a little on some days; on no day do the two indices part by half a percent."""
+    days = tri.index.intersection(index.index)[-30:]
+    gap = (tri[days].pct_change() - index[days].pct_change()).dropna()
+    bad = gap.index[(gap.abs() > 0.005)]
+    return [f"The Nifty 500 with dividends does not move with the Nifty 500 on {some(d.date() for d in bad)}."] if len(bad) else []
 
 
 def check_half(track: pd.DataFrame, index: pd.Series) -> list[str]:
@@ -324,24 +383,30 @@ def one_name(table: pd.DataFrame, now: dict[str, str]) -> pd.DataFrame:
 
 
 def check_portfolio(name: str, held: pd.DataFrame, track: pd.DataFrame, diary: pd.DataFrame, trades: pd.DataFrame, first: pd.DataFrame, past: pd.DataFrame,
-                    index: pd.Series, listed: list[str]) -> list[str]:
-    """Purchases, sales, costs and comparison lines of Surge or BUY. The stocks chosen are worked out again for the first day and for the newest."""
+                    index: pd.Series, listed: list[str], fresh: list | None = None, look: list[str] | None = None) -> list[str]:
+    """Purchases, sales, costs and comparison lines of Surge or BUY. The stocks chosen are worked out again for the first day and for the `fresh` ones,
+    the days added by the newest save (the last day when not given)."""
+    fresh, look = [track.index[-1]] if fresh is None else fresh, [] if look is None else look
     surge, days = name == "Surge", track.index
     cost = climb.COST if surge else buy_list.COST
     pairs = list(zip(days, days[1:]))
     weekly = {days[1]} | {day for before, day in pairs if climb.friday(before) < climb.friday(day)}
     monthly = {days[1]} | {day for before, day in pairs if climb.is_review(before, day)}
     trade_days = {"monthly": monthly, "weekly": weekly} if surge else {buy_list.BOOK: weekly}
-    wrong = check_trades(diary, trades, held, track, trade_days, cost, name) + check_gains(trades, past, cost, name)
-    wrong += check_benchmarks(track, index, past, None if surge else list(first.index), cost, name)
+    wrong = check_trades(diary, trades, held, track, trade_days, cost, name) + check_gains(trades, past, cost, name, set(fresh), look)
+    wrong += check_benchmarks(track, index, past, None if surge else list(first.index), cost, name, fresh)
+    for file, t in (("track", track), ("holdings", held), ("diary", diary), ("trades", trades)):
+        wrong += check_blank(f"{name}, {file}.csv", t)
     if surge:
         wrong += check_half(track, index)
+        if gone := {*climb.BOOKS, climb.HALF} - set(held["book"]):
+            wrong.append(f"Surge: no holdings for {some(sorted(gone))}.")
         rows = held[(held["book"] == "all") & (held["symbol"] != climb.CASH)]
         if (rows["bought"] != days[1]).any() or rows["amount"].max() - rows["amount"].min() > 1e-4 or len(rows) < climb.MIN_COVERAGE * len(first):
             wrong.append("Surge: the equal-weight universe is not every stock, bought once in equal amounts.")
-    newest, members = days[-1], sorted(listed)
+    members = sorted(listed)
     for book, allowed in trade_days.items():
-        for day in {days[1], newest} & allowed:
+        for day in sorted({days[1], *fresh} & allowed):
             before = days[days.get_loc(day) - 1]
             had = holdings_on(diary, book, before) if day != days[1] else set()
             if surge:
@@ -398,13 +463,21 @@ def run() -> tuple[list[str], list[str]]:
                 held, diary, trades, first = one_name(held, now_named), one_name(diary, now_named), one_name(trades, now_named), first.rename(index=now_named)
                 names = {*listed, *held["symbol"], *diary["symbol"], *first.index}
                 past = prices.closes(sorted(names), session - pd.Timedelta(days=HISTORY), session).drop(columns="NIFTY_500")
-                wrong += check_portfolio(name, held, track, diary, trades, first, past, index, listed)
+                saves = git("log", f"--since={RESTARTED}", "-2", "--format=%H", main, "--", f"{folder}/track.csv").split()
+                known = pd.read_csv(io.StringIO(text(f"{folder}/track.csv", saves[1])), **by_day).index if len(saves) == 2 else track.index[:1]
+                wrong += check_portfolio(name, held, track, diary, trades, first, past, index, listed, list(track.index.difference(known)) or [session], look)
+                if name == "Surge":
+                    more = check_scores(table("clean_climb/scores.csv"), past, listed, session)
+                    wrong, look = wrong + more[0] + check_labels(now, past, session), look + more[1]
     if session >= live_test.ENTRY:
         live = table("live_test/track.csv", **by_day)
         records["Live test"] = live.index
         grown, picks, universe = table("live_test/stocks.csv", index_col=0)["growth"], table("live_test/picks.csv"), table("live_test/universe.csv")
         wrong += check_live(grown, live, picks, universe, close, session, index, panel, look)
-        wrong += check_daily(table("live_test/daily.csv", **by_day), grown, picks, live)
+        daily = table("live_test/daily.csv", **by_day)
+        wrong += check_daily(daily, grown, picks, live)
+        for file, t in (("track", live), ("daily", daily), ("stocks", grown.to_frame())):
+            wrong += check_blank(f"Live test, {file}.csv", t)
         due = min(session, live_test.END)
         others = [s for s in grown.index if s not in close or close.loc[[live_test.ENTRY, due], s].isna().any()]
         if due > live_test.ENTRY:
@@ -416,6 +489,7 @@ def run() -> tuple[list[str], list[str]]:
         wrong += check_sessions(name, days, index.index)
     if session + pd.Timedelta(days=45) > pd.read_csv(io.StringIO(text("data/nse_holidays.csv")), parse_dates=["date"])["date"].max().to_period("Y").end_time:
         look.append("data/nse_holidays.csv has no list for next year yet; the monthly trade day needs it.")
+    wrong += check_tri(tri["tri"], index)
     if (late := int((index.index > tri.index[-1]).sum())) > TRI_LATE:
         wrong.append(f"The Nifty 500 with dividends is {late} sessions behind.")
 

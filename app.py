@@ -204,7 +204,8 @@ if state.get("_address") != _address():
     view, symbol, industry, stage, ready_list, kept_record = _address()
     view = OLD_VIEWS.get(view, view)
     state["view"] = view if view in VIEWS else "Dashboard"
-    if symbol in COMPANY or (state["view"] == "Stock" and re.fullmatch(r"[\w&-]{1,20}", symbol or "")):
+    symbol = (symbol or "").strip().upper()
+    if symbol in COMPANY or (state["view"] == "Stock" and re.fullmatch(r"[\w&-]{1,20}", symbol)):
         state["symbol"] = symbol                    # an unknown one is said to be unknown; it never opens another stock
     elif state.get("symbol") not in COMPANY:
         state.pop("symbol", None)
@@ -447,6 +448,23 @@ def page_dashboard() -> None:
 #: Every paper portfolio was bought at this close.
 SINCE = "31 Dec 2026"
 ONLY_BOUGHT = f"The stocks were bought at the close on {SINCE}, so this is only trading costs so far, and the index counts as 0%."
+
+
+def since_bought(track: pd.DataFrame) -> pd.DataFrame:
+    """A live record from the evening of the purchase, so that its costs do not read as a fall in prices."""
+    return track.iloc[1:] if len(track) > 1 else track
+
+
+def finished_months(track: pd.DataFrame) -> pd.DataFrame:
+    """A live record up to the end of its last whole month."""
+    last = track.index[-1]
+    return track if climb.month_end(last)[1] <= last else track[track.index < last.replace(day=1)]
+
+
+def next_check(day: pd.Timestamp) -> str:
+    """When a weekly portfolio is next looked at, for a record that ends on `day`."""
+    left = pd.bdate_range(day + pd.Timedelta(days=1), climb.friday(day)).difference(climb._closed())
+    return f"Next check: after the last close of the week ending {fmt_date(climb.friday(day))}." if len(left) else "This week's last close is in, so any trade it calls for is made at the next session's close."
 
 
 def only_bought(track: pd.DataFrame) -> bool:
@@ -832,7 +850,7 @@ def page_stock() -> None:
     notes = "".join([
         ui.signal_note("wait", signal_card.wait_note(row, action)),
         ui.signal_note("conflict", signal_card.conflict_note(row)),
-        ui.signal_note("caution", signal_card.sudden_fall_note(two_sessions(symbol), action)),
+        ui.signal_note("caution", sudden_fall(symbol, action)),
         ui.signal_note("caution", signal_card.caution_note(row)),
     ])
     if notes:
@@ -842,11 +860,19 @@ def page_stock() -> None:
         write(_all_numbers(row))
 
 
-def two_sessions(symbol: str) -> float:
-    """Return in % over the stock's last two sessions, from the published closes."""
+#: Sessions a sudden fall stays on the stock's page: the stretch over which such stocks did worse in the test.
+FALL_SHOWN = 63
+
+
+def sudden_fall(symbol: str, action: str) -> str:
+    """The warning about the stock's fastest two-session fall of the last three months, with its date."""
     panel = cached_panel()[0]
     history = None if panel is None else panel.series(symbol)
-    return math.nan if history is None or len(history) < 3 else (history.iloc[-1] / history.iloc[-3] - 1) * 100
+    if history is None or len(history) < 3:
+        return ""
+    moves = (history / history.shift(2) - 1).iloc[2:].tail(FALL_SHOWN) * 100
+    told = signal_card.sudden_fall_note(round(float(moves.min()), 6), action)
+    return told and f"{told} That fall was in the two sessions to {fmt_date(moves.idxmin())}; this note stays for {FALL_SHOWN} sessions."
 
 
 def _author_box(title: str, conditions: list[tuple[str, bool | None]], conclusion: str) -> str:
@@ -1049,7 +1075,7 @@ def page_setups() -> None:
             "some of these patterns are rare.",
         ))
         return
-    note(f'<b>{len(view):,} {"stock" if len(view) == 1 else "stocks"}</b>, sorted by {ui.esc(sort_label.lower().replace("rs (", "RS ("))}. {description}')
+    note(f'<b>{len(view):,} {"stock" if len(view) == 1 else "stocks"}</b>, sorted by {ui.esc(sort_label.lower().replace("rs ", "RS "))}. {description}')
     if label in EXPECT:
         direction, detail = EXPECT[label]
         note(f"<b>What to expect: {direction.lower()}.</b> {detail} {AVERAGE_STOCK}")
@@ -1097,7 +1123,7 @@ def page_live_test() -> None:
         note(f'<div style="margin-top:10px">As of {fmt_date(track.index[-1])}, ' + (f"{sessions(moved)} since they were bought. {spread} {costs}" if moved else f"the day they were bought. {ONLY_BOUGHT} {costs}") + "</div>")
         if len(track) > 1:
             section("Growth of ₹100", "Full track record", ui.query_href(view="Track record", list="S1"))
-            draw([{"data": points(track, k), "name": k, "color": c} for k, c in colours.items()]
+            draw([{"data": points(track, k, 4), "name": k, "color": c} for k, c in colours.items()]
                  + [{"data": points(track, "universe"), "name": "Equal-weight universe", "color": charts.INK, "dashed": True}], "livetest", 340)
     section("The lists")
     for key, (name, rule) in live_test.RULES.items():
@@ -1186,7 +1212,7 @@ def standings(mine: pd.DataFrame, lists: pd.DataFrame, buys: pd.DataFrame, kind:
     def line(frame: pd.DataFrame, column: str, name: str, against: str | None = None) -> list[str]:
         got = record.summary(frame)
         over = excess(got[base][column] - got[base][against]) if against else ""
-        return [name, *(percent(got[k][column]) if k in got else theme.DASH for k in looks), over, theme.DASH if kind == LIVE and only_bought(frame) else f"{record.worst_fall(frame[column])['fall']:.1f}%"]
+        return [name, *(percent(got[k][column]) if k in got else theme.DASH for k in looks), over, theme.DASH if kind == LIVE and only_bought(frame) else f"{record.worst_fall((since_bought(frame) if kind == LIVE else frame)[column])['fall']:.1f}%"]
 
     def portfolios(frame: pd.DataFrame, keys) -> list[list[str]]:
         link = lambda k: ui.query_href(view="Track record", list=k, record=kind)  # noqa: E731
@@ -1255,7 +1281,7 @@ def page_track_record() -> None:
 
 def _record_detail(track: pd.DataFrame, book: str, against: str, kind: str, past: pd.DataFrame | None) -> None:
     got, last, total = record.summary(track), track.index[-1], track.iloc[-1] - 100
-    started = track.iloc[1:] if kind == LIVE else track              # what the market did, without the evening of the purchase
+    started = since_bought(track) if kind == LIVE else track          # what the market did, without the evening of the purchase
     days, quiet = len(started) - 1, len(started) < 2
     since = SINCE if kind == LIVE else fmt_date(track.index[0])
     name, short, other = book_title(book), SHORT.get(book, book), OTHER[against]
@@ -1267,27 +1293,27 @@ def _record_detail(track: pd.DataFrame, book: str, against: str, kind: str, past
          + (f" {ONLY_BOUGHT}" if quiet else "")
          + (f" <b>This is a backtest on past prices, not a live record.</b> {how_chosen(book)}" if kind == PAST else "")
          + (" The TRI counts dividends and the portfolio's figures leave out ordinary ones, so this benchmark is a little hard on the portfolio." if against == TRI else ""))
-    fall, their_fall = record.worst_fall(track[book]), record.worst_fall(track[against])
+    fall, their_fall = record.worst_fall(started[book]), record.worst_fall(started[against])
     months = record.by_period(track, "Monthly")
-    whole = record.by_period(started, "Monthly")
+    whole = record.by_period(finished_months(started) if kind == LIVE else started, "Monthly")
     yearly = got.get("CAGR")
     write(ui.stat_row([
         ui.stat_card("Growth of ₹100", f"₹{track[book].iloc[-1]:,.1f}", note=f"{other}: ₹{track[against].iloc[-1]:,.1f}"),
         ui.stat_card("CAGR", f"{yearly[book]:+.1f}%", note=f"{other}: {yearly[against]:+.1f}%") if yearly is not None
         else ui.stat_card("1-day return", f"{got['1 day'][book]:+.1f}%", note=f"{other}: {got['1 day'][against]:+.1f}%", tone="up" if got["1 day"][book] > 0 else "down"),
-        ui.stat_card("Months beating benchmark", theme.DASH if quiet else f"{int((whole[book] > whole[against]).sum())} of {len(whole)}", note=f"against {other}"),
+        ui.stat_card("Months beating benchmark", theme.DASH if whole.empty else f"{int((whole[book] > whole[against]).sum())} of {len(whole)}", note="no whole month yet" if whole.empty else f"against {other}"),
         ui.stat_card("Max drawdown", theme.DASH if quiet else f"{fall['fall']:.1f}%", note="" if quiet else f"{other}: {their_fall['fall']:.1f}%"),
-        ui.stat_card("Current drawdown", theme.DASH if quiet else f"{fall['now']:.1f}%", note="" if quiet else f"peak {fmt_date(track[book].idxmax())}"),
+        ui.stat_card("Current drawdown", theme.DASH if quiet else f"{fall['now']:.1f}%", note="" if quiet else f"peak {fmt_date(started[book].idxmax())}"),
     ]))
 
     colours = {book: charts.SERIES[0], against: charts.INK}
-    down = pd.DataFrame({k: record.falls(track[k]) for k in colours})
+    down = pd.DataFrame({k: record.falls(started[k]) for k in colours})
     section("Growth of ₹100 and drawdown")
-    draw([{"data": points(track, k), "name": SHORT.get(k, k), "color": c, "unit": "₹", "digits": 1, "dashed": k == against} for k, c in colours.items()]
+    draw([{"data": points(track, k, 4), "name": SHORT.get(k, k), "color": c, "unit": "₹", "digits": 1, "dashed": k == against} for k, c in colours.items()]
          + [{"data": points(down, k), "name": f"{SHORT.get(k, k)}, drawdown", "color": c, "unit": "%", "digits": 1, "dashed": k == against, "pane": 1} for k, c in colours.items()], "record", 440)
     if fall["fall"] < 0 and not quiet:
         back = f"and was recovered by {fmt_date(fall['back'])}" if fall["back"] is not None else "and has not been recovered yet"
-        note(f"The max drawdown, the deepest fall from a peak, ran from {fmt_date(fall['peak'])} to {fmt_date(fall['low'])} {back}.")
+        note(("Drawdowns are counted from the evening of the purchase. " if kind == LIVE else "") + f"The max drawdown, the deepest fall from a peak, ran from {fmt_date(fall['peak'])} to {fmt_date(fall['low'])} {back}.")
 
     section("Trailing returns")
     full = {"MTD": "Month to date (MTD)", "YTD": "Year to date (YTD)", "CAGR": "CAGR since inception"}
@@ -1307,8 +1333,9 @@ def _record_detail(track: pd.DataFrame, book: str, against: str, kind: str, past
                    [[period_name(d, frequency, last), percent(r[book]), percent(r[against]), excess(r[book] - r[against]), f"{value[d]:,.1f}"] for d, r in shown.head(24).iterrows()],
                    f"{frequency} returns", hide=(4,)))
     bought = next(iter(track.index[1:2]), None)
-    if kind == LIVE and frequency == "Daily" and book not in live_test.RULES and bought in shown.index[:24]:
-        note(f"On {fmt_date(bought)} the portfolio bought at the close, so it shows only its trading costs and the Nifty 500 counts as 0% that day.")
+    if kind == LIVE and frequency == "Daily" and bought in shown.index[:24]:
+        both = " for buying and for selling a year later" if book in live_test.RULES else ""
+        note(f"On {fmt_date(bought)} the portfolio bought at the close, so it shows only its trading costs{both}, and the Nifty 500 counts as 0% that day.")
     if len(shown) > 24:
         note(f"The latest 24 of {len(shown):,}. The file has them all.")
     out = table[[book, against]].assign(**{"Excess return (pp)": over, "Growth of 100": value}).rename(columns={book: short}).round(3)
@@ -1340,10 +1367,10 @@ def _record_detail(track: pd.DataFrame, book: str, against: str, kind: str, past
 
 def _record_risk(track: pd.DataFrame, book: str, against: str, other: str, kind: str, past: pd.DataFrame | None) -> None:
     section("Statistical significance: skill or luck?")
-    started = track.iloc[1:] if kind == LIVE else track              # the evening of the purchase is not a month
-    check, days = record.lead_check(started, book, against), len(started) - 1
+    started = since_bought(track) if kind == LIVE else track
+    check, days = record.lead_check(finished_months(started) if kind == LIVE else started, book, against), len(started) - 1
     if check["months"] < 12:
-        text = f"Too early to say: {check['months']} month{'s' if check['months'] != 1 else ''} recorded, and fewer than 12 tell you almost nothing."
+        text = f"Too early to say: {check['months']} whole month{'s' if check['months'] != 1 else ''} recorded, and fewer than 12 tell you almost nothing."
         before = record.lead_check(past, book, against) if past is not None and book in past else {}
         if before.get("needed", math.nan) == before.get("needed"):
             text += (f" Even if it keeps the excess return it had in the backtest, it would take about {before['needed']} months of live results "
@@ -1451,7 +1478,7 @@ def page_surge_scores() -> None:
     if len(shown) > 200:
         note(f"First 200 of {len(shown)} shown.")
     note(f'<div style="margin-top:10px">Week ending {fmt_date(table["week"].iloc[0])}, {len(table)} stocks with a full year of prices. '
-         f"{SURGE_IS} In backtests it did little better than picking the biggest 1-year gains, so read a high score as “strong stock”, not as a safer one.</div>")
+         f"{SURGE_IS} In backtests it did little better than picking the biggest 1-year gains, so read a high score as “strong stock”, not as a safer one. The 1-year return here is measured a little differently from the one on All stocks, so the two can differ.</div>")
 
 
 FIRST_LISTS = "The first stocks are ranked at the close on 30 Dec 2026 and shown here the next morning, before they are bought."
@@ -1487,8 +1514,8 @@ def page_surge_portfolio() -> None:
             ui.stat_card(names[k], f"{now[k] - 100:+.1f}%", note=notes[k], swatch=colours[k], tone="up" if now[k] > 100 else "down" if now[k] < 100 else "")
             for k in names))
         section("Growth of ₹100", "Full track record", ui.query_href(view="Track record", list="Surge"))
-        draw([{"data": points(track, k), "name": names[k], "color": c, "dashed": k == "all"} for k, c in colours.items()], "climb", 340)
-        fall = ONLY_BOUGHT if only_bought(track) else f"Max drawdown: {record.worst_fall(track['monthly'])['fall']:.1f}%."
+        draw([{"data": points(track, k, 4), "name": names[k], "color": c, "dashed": k == "all"} for k, c in colours.items()], "climb", 340)
+        fall = ONLY_BOUGHT if only_bought(track) else f"Max drawdown since the purchase: {record.worst_fall(since_bought(track)['monthly'])['fall']:.1f}%."
         note(f"As of {fmt_date(track.index[-1])}. {fall} Next rebalance: {next_rebalance(track.index[-1])}.")
         mine = held[(held["book"] == "monthly") & (held["symbol"] != climb.CASH)]
         place = {s: i for i, s in enumerate(table["symbol"], start=1)}
@@ -1497,7 +1524,8 @@ def page_surge_portfolio() -> None:
             [("Stock", False), ("Bought", False), ("Weight", True), ("Return", True), ("Score rank", True)],
             [[stock_cell(r.symbol), fmt_date(r.bought), f"{r.value / now['monthly'] * 100:.1f}%",
               percent((r.value / r.amount - 1) * 100), str(place.get(r.symbol, theme.DASH))] for r in mine.sort_values("value", ascending=False).itertuples()],
-            "Current holdings", hide=(1,), help=("", "", "Share of the portfolio's value", "Since it was bought, before costs", f"Its place in the Surge scores of the last finished week, to {fmt_date(table['week'].iloc[0])}")))
+            "Current holdings", hide=(1,), help=("", "", "Share of the portfolio's value", "Since it was bought, before costs", "Its place in the Surge scores of the last finished week")))
+        note(f"Score rank is the stock's place in the Surge scores of the week to {fmt_date(table['week'].iloc[0])}.")
         done = trades[trades["book"] == "monthly"].sort_values("sold", ascending=False)
         if len(done):
             section(f"Closed trades: {len(done)}, win rate {(done['gain'] > 0).mean() * 100:.0f}%")
@@ -1550,9 +1578,9 @@ def page_buy_portfolio() -> None:
         write(ui.stat_row(
             ui.stat_card(names[k], f"{now[k] - 100:+.1f}%", note=notes[k], swatch=colours[k], tone="up" if now[k] > 100 else "down" if now[k] < 100 else "") for k in names))
         section("Growth of ₹100", "Full track record", ui.query_href(view="Track record", list=BUYS))
-        draw([{"data": points(track, k), "name": names[k], "color": c, "dashed": k == "all"} for k, c in colours.items()], "buys", 340)
-        fall = ONLY_BOUGHT if only_bought(track) else f"Max drawdown: {record.worst_fall(track[buy_list.BOOK])['fall']:.1f}%."
-        note(f"As of {fmt_date(track.index[-1])}. {fall} Next check: after the last close of the week ending {fmt_date(climb.friday(track.index[-1]))}.")
+        draw([{"data": points(track, k, 4), "name": names[k], "color": c, "dashed": k == "all"} for k, c in colours.items()], "buys", 340)
+        fall = ONLY_BOUGHT if only_bought(track) else f"Max drawdown since the purchase: {record.worst_fall(since_bought(track)[buy_list.BOOK])['fall']:.1f}%."
+        note(f"As of {fmt_date(track.index[-1])}. {fall} {next_check(track.index[-1])}")
         mine = held[held["symbol"] != climb.CASH].sort_values("value", ascending=False)
         section(f"Current holdings: {len(mine)} stocks")
         write(ui.table(
@@ -1726,7 +1754,7 @@ def page_methodology() -> None:
             "A breakout is a Stage 2 close above the highest high of the 50 sessions before it, on a "
             "relative volume above 1.5. It belongs to that one session. Confirmation additionally "
             "requires up/down volume above 1.3. A stock is in buy range while it is in Stage 2, broke out in "
-            "the last 10 sessions and is no more than 5% past that pivot, which is O'Neil's limit "
+            "the last 10 sessions with no other breakout in the 10 before, and is 0 to 5% above that pivot. The 5% is O'Neil's limit "
             "for chasing.",
         ),
         (

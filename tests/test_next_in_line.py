@@ -58,7 +58,7 @@ def _open():
 
 def test_the_section_tells_its_faults_and_not_its_rule():
     text = " ".join(m.value for m in _open().markdown)
-    for phrase in ("max drawdown was 36%", "lost 17% in 2025", "found by searching", "sorted by rs rank"):
+    for phrase in ("max drawdown was 36%", "lost 17% in 2025", "found by searching", "sorted by RS rank"):
         assert phrase in text
     assert "weekly close below" not in text and "21st to 90th" not in text
 
