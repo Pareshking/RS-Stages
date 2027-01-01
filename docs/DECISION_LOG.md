@@ -844,3 +844,17 @@ The owner asked for Surge weekly and BUY to trade every Monday or every Friday, 
 
 The buy-range line on the stock page and the "All three authors" text now give the whole rule, no other breakout in the 10 sessions before included; the VCP texts give the base depth and the two tighter steps, and a stock without a stage shows no VCP answer. The template
 count is out of the conditions a new stock can be tested on, in the tables and in the boxes of the stock page. Today names the BUY portfolio, the t-statistic has two decimals, and Surge's range over trading days reads 24% to 37%. No label, RS, stage or portfolio changes.
+
+### D-2.7.7 — The faults of the 31 Dec 2026 audit, fixed
+
+The owner asked for all of them. (1) A stock outside the Nifty Total Market has no page here: its name is written without a link, and its address says "not covered here" instead of opening another stock. (2) The nightly check works out every purchase
+and sale again from the diary: the day, equal amounts, costs, cash left and the trades file. It chooses the stocks of the first and the newest trading day again, and recomputes the half-in-cash line, the comparison lines and the Live test's random lists.
+It compares every save since the restart of 30 Dec, not only the last two, and the frozen backtests. Replayed on old prices it gave no false alarm in 342 sessions. The choice and the random lists use the site's own code, so a wrong formula is still for the expert audit
+to find. (3) "Score rank" names the week it is from. (4) On the evening of the purchase, figures that are only costs show a dash, and the purchase day no longer counts as a month. (5) Every portfolio page then says why the index stands at 0%. (6) Rules are told
+whole: trend health out of the conditions that can be tested, the limits behind the RS line, Stage 1 ready, VCP, BUY★ and the buy range. (7) Today names the BUY portfolio. (8) The stock page warns when a HOLD or BUY stock has fallen 20% or more in two
+sessions (D-2.7.8). (9) A price corrected after it was recorded is "worth a look", not wrong. No label, RS, stage, score or portfolio changes.
+
+### D-2.7.8 — No limit on sudden falls; a warning instead
+
+CUPID lost 48% in two sessions and still read HOLD, so the owner asked for a limit to be tested. Falls of 30% in two sessions were too rare to judge (2 on the Total Market since 2021, 5 on the Nifty 500 since 2010), and neither selling after such a fall nor
+refusing to buy helped the portfolios by the mark set in advance (docs/research/SUDDEN_FALL_RESULTS_2027-01-01.md). Labels and portfolios keep their rules. Falls of 20% were followed by three weaker months than other stocks with the same label had, on all three lists, so the stock page says so.

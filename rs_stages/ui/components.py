@@ -10,7 +10,7 @@ import html
 import math
 import re
 from urllib.parse import quote
-from typing import Any, Iterable, Sequence
+from typing import Any, Container, Iterable, Sequence
 
 import pandas as pd
 
@@ -132,26 +132,23 @@ def stage_cell(stage: Any) -> str:
     return f'<span class="ws-stage">{dot(stage_color(stage))}{esc(stage_display(stage))}</span>'
 
 
-def symbol_cell(symbol: Any, company: Any = None) -> str:
-    """Symbol over company name, linking to the stock's page."""
+def symbol_cell(symbol: Any, company: Any = None, linked: bool = True) -> str:
+    """Symbol over company name, linking to the stock's page. `linked`: whether it has one."""
     name = "" if company is None or str(company) == "nan" else str(company)
     name_html = f'<span class="co" title="{esc(name)}">{esc(name)}</span>' if name else ""
-    return (
-        f'<a class="ws-name" target="_self" href="{stock_href(symbol)}">'
-        f'<span class="sym">{esc(symbol)}</span>{name_html}</a>'
-    )
+    inner = f'<span class="sym">{esc(symbol)}</span>{name_html}'
+    return f'<a class="ws-name" target="_self" href="{stock_href(symbol)}">{inner}</a>' if linked else f'<span class="ws-name">{inner}</span>'
 
 
-def pill_link(symbol: Any, meta: Any = None) -> str:
+def pill_link(symbol: Any, meta: Any = None, linked: bool = True) -> str:
     meta_html = f'<span class="meta">{esc(meta)}</span>' if meta not in (None, "") else ""
-    return (
-        f'<a class="ws-pill-link" target="_self" href="{stock_href(symbol)}">'
-        f'<span class="sym">{esc(symbol)}</span>{meta_html}</a>'
-    )
+    inner = f'<span class="sym">{esc(symbol)}</span>{meta_html}'
+    return f'<a class="ws-pill-link" target="_self" href="{stock_href(symbol)}">{inner}</a>' if linked else f'<span class="ws-pill-link">{inner}</span>'
 
 
-def pill_row(items: Iterable[tuple[Any, Any]], empty: str = "Nothing in this group today.") -> str:
-    pills = "".join(pill_link(symbol, meta) for symbol, meta in items)
+def pill_row(items: Iterable[tuple[Any, Any]], empty: str = "Nothing in this group today.", known: Container | None = None) -> str:
+    """`known`: the symbols that have a page; the others are written without a link."""
+    pills = "".join(pill_link(symbol, meta, known is None or symbol in known) for symbol, meta in items)
     if not pills:
         return f'<div class="ws-note">{esc(empty)}</div>'
     return f'<div class="ws-chips">{pills}</div>'
