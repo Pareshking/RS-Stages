@@ -864,3 +864,8 @@ refusing to buy helped the portfolios by the mark set in advance (docs/research/
 Found in D-2.7.7 and D-2.7.8 (docs/AUDIT_LOG.md, 2027-01-01). The sudden-fall warning stays on the stock page for 63 sessions, the stretch that was tested, with the date of the fall. Live drawdowns count from the evening of the purchase and only whole months count as months.
 The nightly check no longer calls a later price correction or a suspended stock wrong, checks the choices of every day a run adds, and looks for empty cells, double sales, wrong scores, Actions and index values. The three update scripts now count as formula files.
 Two wording faults sit in formula files and wait for the next change there. No label, RS, stage, score or portfolio changes.
+
+### D-2.7.10 — Quantpedia strategies tested; nothing changes
+
+The owner asked for high-return strategies from quantpedia.com that make 1.5 times the Nifty and fall less. Fourteen strategies and five ways of mixing them with Surge were run against a mark set first (docs/research/QUANTPEDIA_RESULTS_2027-01-02.md). None met it alone.
+Surge already has the return; its falls are the problem, and a part in gold mends most of them, as the test of 27 Dec 2026 also found. No portfolio is added or changed.

@@ -127,3 +127,10 @@ def test_an_index_with_dividends_that_leaves_the_index_is_found():
     index = pd.Series(100 * 1.001 ** np.arange(20), days)
     assert c.check_tri(index * 1.3, index) == []
     assert "2026-12-21" in c.check_tri(index * np.where(days >= "2026-12-21", 1.31, 1.3), index)[0]
+
+
+def test_an_index_list_renewed_after_the_update_is_only_worth_a_look():
+    file = "Company Name,Industry,Symbol\na,x,A\nb,x,{}\nd,x,DUMMYAB\n"
+    old, new = c.members(file.format("B")), c.members(file.format("C"))
+    assert old == ["A", "B"] and c.check_list(old, old) == []
+    assert "Joined: C. Left: B." in c.check_list(old, new)[0]

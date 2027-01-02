@@ -35,6 +35,7 @@ FROZEN = {"data/nse_holidays.csv": "40b0ea4ec12d870be60fd3bd4ea18895fbfd0f357db3
           "clean_climb/past.csv": "d86b1a6b17966a5bbeb249f8409c2d0610d7b0af4b3d69ab67022b1fd4ba7edd", "buy_list/past.csv": "ce5c19b35991806119c66b405082884d9acb94765a7968c1ae8a022b7c074a5d", "live_test/past.csv": "ab0caa04ea71eb009be9672adb75db9e6ada299adf5e60e3f10010f6b5e20631",
           "live_test/picks.csv": "afb19c27abc7f2dd8e4682c0f46fef3f845f2887d6f6b64b2630a0cf978d0322", "live_test/universe.csv": "ef9ac66f3bc9072c239a0d8da8353fb700139f2c8fcf3453f4e7e5cb7116f81e"}
 BIG_MOVE = 0.25         # a day's move past this is either real news or a split that was not adjusted for
+LIST = "data/ind_niftytotalmarket_list.csv"
 MANY_CHANGED = 0.25     # share of stocks whose Action changed in a day
 HISTORY = 1500          # days of prices behind a choice, as in scripts/climb_update.py
 TRI_LATE = 3            # sessions the Nifty 500 with dividends may be behind
@@ -51,6 +52,17 @@ def git(*args: str) -> str:
 def some(names) -> str:
     names = list(map(str, names))
     return ", ".join(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8 else "")
+
+
+def members(text: str) -> list[str]:
+    """The stocks of NSE's index file, without the rows it keeps for corporate actions."""
+    return [s for s in pd.read_csv(io.StringIO(text))["Symbol"].astype(str) if not s.startswith("DUMMY")]
+
+
+def check_list(then: list[str], now: list[str]) -> list[str]:
+    """The index file is renewed on Friday nights, after the week's last update. Until the next one the tables rightly follow the older file."""
+    joined, left = set(now) - set(then), set(then) - set(now)
+    return [f"The index list was renewed after the last update. Joined: {some(sorted(joined)) or 'none'}. Left: {some(sorted(left)) or 'none'}."] if joined or left else []
 
 
 def check_research(now: pd.DataFrame, before: pd.DataFrame, universe: list[str], printed: pd.Series, session: pd.Timestamp) -> tuple[list[str], list[str]]:
@@ -432,12 +444,13 @@ def run() -> tuple[list[str], list[str]]:
     by_day = dict(index_col=0, parse_dates=True)
     now, before = table("data/latest_research.csv"), table("data/previous_research.csv")
     session = pd.to_datetime(now["Date"]).max()
-    listed = [s for s in table("data/ind_niftytotalmarket_list.csv")["Symbol"].astype(str) if not s.startswith("DUMMY")]
+    lists = {path: members(text(LIST, git("log", "-1", "--format=%H", main, "--", path).strip() or main))
+             for path in ("data/latest_research.csv", "clean_climb/track.csv", "buy_list/track.csv", "clean_climb/scores.csv")}
     index = prices.index_close()
     close = pd.read_parquet(prices.fetch(prices.NSE)).loc[climb.START:session]
     printed, refused = nse_closes(session, close)
-    wrong, look = check_research(now, before, listed, printed, session)
-    look += refused
+    wrong, look = check_research(now, before, lists["data/latest_research.csv"], printed, session)
+    look += refused + check_list(lists["data/latest_research.csv"], members(text(LIST)))
     if session != index.index[-1]:
         wrong.append(f"The main table is for {session.date()}, but prices reach {index.index[-1].date()}.")
     with np.load(prices.fetch(PANEL_URL), allow_pickle=False) as p:
@@ -452,7 +465,7 @@ def run() -> tuple[list[str], list[str]]:
         if session < climb.START:
             continue
         track = table(f"{folder}/track.csv", **by_day)
-        records[name] = track.index
+        records[name], listed = track.index, lists[f"{folder}/track.csv"]
         if session > climb.START:                      # on the first evening there is a list, and nothing bought
             held, diary = table(f"{folder}/holdings.csv", parse_dates=["bought"]), table(f"{folder}/diary.csv", parse_dates=["date"])
             wrong += check_surge(held, track, diary, close, session, name, panel, look)
@@ -467,7 +480,7 @@ def run() -> tuple[list[str], list[str]]:
                 known = pd.read_csv(io.StringIO(text(f"{folder}/track.csv", saves[1])), **by_day).index if len(saves) == 2 else track.index[:1]
                 wrong += check_portfolio(name, held, track, diary, trades, first, past, index, listed, list(track.index.difference(known)) or [session], look)
                 if name == "Surge":
-                    more = check_scores(table("clean_climb/scores.csv"), past, listed, session)
+                    more = check_scores(table("clean_climb/scores.csv"), past, lists["clean_climb/scores.csv"], session)
                     wrong, look = wrong + more[0] + check_labels(now, past, session), look + more[1]
     if session >= live_test.ENTRY:
         live = table("live_test/track.csv", **by_day)
