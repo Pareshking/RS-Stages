@@ -105,6 +105,15 @@ async function widths(browser, list) {
       const p = await context.newPage(); await p.goto(SITE + q);
       await p.waitForSelector(/Track/.test(q) ? '.st-key-record h1' : '#app h1', { state: 'attached', timeout: 60000 }); await wait(1500);
       const over = await p.evaluate(() => { const s = document.querySelector('[data-testid=stMain]'); return s.scrollWidth - s.clientWidth; });
+      const wide = await p.evaluate(() => {
+        const root = [...document.querySelectorAll('*')].find(e => e.shadowRoot?.querySelector('#app')).shadowRoot, found = [], pick = root.querySelector('#cp');
+        const look = name => root.querySelectorAll('table').forEach(t => { const over = t.getBoundingClientRect().right - root.querySelector('main').getBoundingClientRect().right; if (over > 0.5 && !t.closest('.tw')) found.push(`${name} table .${t.className} by ${over.toFixed(0)} px`); });
+        look('a');
+        root.querySelectorAll('[data-k]').forEach(b => { b.click(); look(b.textContent); });
+        [...pick?.options || []].filter(o => o.value).forEach(o => { pick.value = o.value; pick.dispatchEvent(new Event('change')); look(o.textContent); });
+        return found;
+      });
+      ok(`${width} px ${q || 'Today'}: tables fit`, !wide.length, wide.join(', '));
       await p.evaluate(AXE);
       const broken = await p.evaluate(async () => (await axe.run('.stMain', { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa'] })).violations.map(v => `${v.id}: ${v.nodes[0].target.flat().join(' ')}`));
       ok(`${width} px ${q || 'Today'}`, over <= 0 && !broken.length, `${over} px too wide; ${broken.join(' | ')}`); await p.close();
