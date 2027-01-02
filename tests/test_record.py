@@ -10,6 +10,7 @@ from rs_stages import buy_list
 from rs_stages import climb as c
 from rs_stages import live_test as lt
 from rs_stages import record as r
+from tests.pages import SITE_JS, page, store, words
 from tests.test_climb import DAYS, NAMES, market
 from tests.test_streamlit_navigation import ENTRYPOINT, _open
 
@@ -113,10 +114,6 @@ def test_before_the_start_the_page_offers_the_past_test_and_says_so():
         assert "This is a backtest on past prices, not a live record" in page
 
 
-def words(at):
-    return " ".join(m.value for m in at.markdown)
-
-
 def standing_rows(at):
     """The table of all portfolios: its headings, and its rows without tags."""
     table = next(m.value for m in at.markdown if 'aria-label="All paper portfolios"' in m.value)
@@ -201,8 +198,9 @@ def test_choosing_live_before_it_starts_shows_no_numbers(not_started):
         assert not at.exception and "Growth of ₹100" in words(at)
 
 
-def test_the_main_tag_is_on_the_surge_page_too():
-    assert ">Main</span></h1>" in words(_open("Surge portfolio")) and ">Main</span></h1>" not in words(_open("Live test"))
+def test_the_main_tag_is_on_surge_alone():
+    assert SITE_JS.count(">Main<") == 1 and "k=='Surge'?'<span class=\"tag\">Main</span>'" in SITE_JS
+    assert list(store(_open("Portfolios"))["P"])[0] == "Surge" and page(_open("Surge portfolio"))["route"]["book"] == "Surge"
 
 
 @pytest.fixture
@@ -227,13 +225,17 @@ def test_the_pages_before_and_after_the_first_ranking(view, monkeypatch):
     monkeypatch.setattr(c, "load", lambda: surge)
     monkeypatch.setattr(buy_list, "load", lambda: buys)
     monkeypatch.setattr(lt, "load", lambda: (picks, None, None))
-    page = words(_open(view))
-    assert "31 Dec 2026" in page
+    def told():
+        at = _open(view)
+        given = store(at)
+        assert ("31 Dec 2026" if view == "Track record" else "31 December 2026") in words(at)
+        assert all(p["live"] is None and not p["done"] for p in given["P"].values()) and "have not started" in given["w"]["live"] and not given["w"]["sales"]
+        assert not any(r["sg"] or r["buy"] for r in given["rows"]) and "Surge" not in " ".join(given["w"]["h"])
+    told()
     surge |= dict(zip(("holdings", "trades", "track"), c.begin())) | {"first": surge["scores"]}
     buys |= dict(zip(("holdings", "trades", "track"), buy_list.begin()))
     buys["first"] = surge["scores"].set_index("symbol").assign(rs=90.0, buy=True)
-    page = words(_open(view))
-    assert "31 Dec 2026" in page and ("portfolio" not in view or "Initial holdings: 20 stocks" in page)
+    told()
 
 
 def test_the_page_once_the_record_has_begun(started):

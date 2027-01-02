@@ -6,13 +6,15 @@ from pathlib import Path
 import pytest
 
 from rs_stages import live_test
+from rs_stages.ui.words import SETUPS
+from tests.pages import fixed_words, page, store, texts
 from tests.test_record import not_started, open_record, started, words  # noqa: F401  (fixtures)
 from tests.test_streamlit_navigation import SECTIONS, _open
 
 ROOT = Path(__file__).resolve().parents[1]
 #: Every file whose text can reach a page.
 FILES = ["app.py", *(f"rs_stages/{n}.py" for n in ("actions", "climb", "live_test", "movers", "record", "screener", "signal_card")),
-         *(f"rs_stages/ui/{n}.py" for n in ("charts", "components", "dispatch", "loaders", "theme"))]
+         *(f"rs_stages/ui/{n}.py" for n in ("books", "charts", "components", "dispatch", "loaders", "site", "theme", "words"))]
 OLD = [
     # performance
     r"\bthe lead\b", r"\ba lead\b", r"\blead over\b", r"\blead a year\b", r"\blead, points\b", r"^(?-i:Lead)$", r"points (a year )?(ahead|behind)", r"months ahead", r"\bahead of\b",
@@ -33,13 +35,13 @@ def old_words(text: str) -> list[str]:
 
 
 def shown(at) -> list[str]:
-    """Every word a visitor can read on a page: text, tooltips, buttons, pickers and their help. Charts are covered by the source check."""
+    """Every word a visitor can read on a page: text, tooltips, buttons, pickers and their help. Charts and `site.js` are covered by the source checks."""
     parts = [m.value for m in at.markdown]
-    texts = [t for part in parts for t in re.split(r"<[^>]+>", part)] + [t for part in parts for t in re.findall(r'(?:title|aria-label)="([^"]*)"', part)]
+    found = [t for part in parts for t in re.split(r"<[^>]+>", part)] + [t for part in parts for t in re.findall(r'(?:title|aria-label)="([^"]*)"', part)]
     for widget in [*at.button_group, *at.selectbox, *at.toggle, *at.multiselect, *at.slider, *at.expander, *at.get("download_button")]:
         proto = getattr(widget, "proto", None)
-        texts += [str(getattr(widget, "label", "") or ""), str(getattr(proto, "help", "") or ""), *map(str, getattr(widget, "options", None) or [])]
-    return texts
+        found += [str(getattr(widget, "label", "") or ""), str(getattr(proto, "help", "") or ""), *map(str, getattr(widget, "options", None) or [])]
+    return found + [t for t in re.split(r"<[^>]+>", "\n".join(texts(page(at)) + texts(store(at))))]
 
 
 def check(at) -> None:
@@ -58,11 +60,14 @@ def test_no_track_record_uses_a_home_made_term(book, started):  # noqa: F811
 
 
 def test_no_setup_list_uses_a_home_made_term():
-    at = _open("Setups")
-    for name in at.button_group(key="setups_group").options:
-        at.button_group(key="setups_group").set_value(name).run()
-        assert not at.exception
-        check(at)
+    for name in SETUPS:
+        check(_open("Setups", list=name))
+
+
+def test_the_page_script_uses_no_home_made_term():
+    found = fixed_words()
+    assert any("equal-weight universe" in t for t in found) and any(t.startswith("Most of this site starts") for t in found)
+    assert [(t, old_words(t)) for t in found if old_words(t)] == []
 
 
 @pytest.mark.parametrize("name", FILES)
@@ -75,9 +80,9 @@ def test_no_text_in_the_code_uses_a_home_made_term(name):
 
 
 def test_the_standard_terms_are_on_the_track_record_and_explained_in_the_guide(not_started):  # noqa: F811
-    page, guide = words(open_record("Surge")), words(_open("Methodology"))
+    record, guide = words(open_record("Surge")), [t[0] for t in store(_open("Methodology"))["terms"]]
     for term in ("CAGR", "Since inception", "Excess return", "Max drawdown", "Volatility", "Beta", "Tracking error", "Equal-weight universe", "Backtest"):
-        assert term in page and f"<b>{term}" in guide or term == "Max drawdown" and term in guide, term
+        assert term in record and (term in guide or term == "Max drawdown" and "Drawdown" in guide), term
 
 
 def test_the_check_itself_catches_the_old_words():

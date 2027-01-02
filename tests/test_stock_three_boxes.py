@@ -9,15 +9,13 @@ was displayed inside Minervini's section. This drives the real Stock page for
 symbols picked from the live snapshot to pin the corrected structure.
 """
 
-from pathlib import Path
-
 import pandas as pd
 import pytest
-from streamlit.testing.v1 import AppTest
 
+from rs_stages.ui import site
 from rs_stages.ui.loaders import RESEARCH_PATH
-
-ENTRYPOINT = str(Path(__file__).resolve().parent.parent / "app.py")
+from tests.pages import SITE_JS, page, store
+from tests.test_streamlit_navigation import _open
 
 
 def _any_symbol() -> str:
@@ -32,120 +30,76 @@ def _wait_symbol() -> str | None:
     return None if match.empty else str(match.iloc[0])
 
 
-def _stock_text(symbol: str) -> str:
-    at = AppTest.from_file(ENTRYPOINT, default_timeout=60)
-    at.query_params["view"] = "Stock"
-    at.query_params["symbol"] = symbol
-    at.run()
-    assert not at.exception
-    return " ".join(m.value for m in at.markdown)
+def _stock(symbol: str) -> dict:
+    """What the page of one stock is given, with its row from the day's list."""
+    at = _open("Stock", symbol=symbol)
+    return page(at)["detail"] | {"row": next(r for r in store(at)["rows"] if r["s"] == symbol)}
 
 
-def test_all_three_authority_boxes_are_present():
-    text = _stock_text(_any_symbol())
-    assert "Weinstein" in text
-    assert "O&#x27;Neil" in text or "O'Neil" in text
-    assert "Minervini" in text
+def _numbers(stock: dict) -> set[str]:
+    return {name for _, rows in stock["numbers"] for name, _, _ in rows}
 
 
-def test_the_old_flat_signal_card_and_threshold_table_are_gone():
-    text = _stock_text(_any_symbol())
-    assert "Every signal against its threshold" not in text
+def test_all_three_authors_have_their_own_box():
+    assert [a[0] for a in _stock(_any_symbol())["authors"]] == ["Weinstein", "O’Neil", "Minervini"]
 
 
-def test_the_rs_line_evidence_moved_out_of_minervinis_section():
-    """The card used to sit inside the v2.2 block; it belongs to O'Neil now."""
-    text = _stock_text(_any_symbol())
-    assert "Relative strength line</div>" not in text
+def test_each_criterion_stands_under_its_own_author_only():
+    """RS-line evidence once sat in Minervini's section; it belongs to O'Neil."""
+    weinstein, oneil, minervini = ([label for label, _ in a[3]] for a in _stock(_any_symbol())["authors"])
+    assert any("RS line" in t for t in oneil) and not any("RS line" in t for t in weinstein + minervini)
+    assert any("Relative strength 80 or better" in t for t in oneil)
+    assert not set(weinstein) & set(oneil) and len(minervini) == 8
 
 
-def test_rs_line_values_still_appear_somewhere_on_the_page():
-    """Moving the card must not delete the numbers it displayed."""
-    symbol = _any_symbol()
-    research = pd.read_csv(RESEARCH_PATH)
-    if "RS_Line" not in research.columns:
-        pytest.skip("snapshot predates v2.2")
-    text = _stock_text(symbol)
-    assert "RS line" in text
+def test_every_measured_value_is_still_on_the_page():
+    assert {"RS line", "RS line, 52-week high", "Relative volume", "Up/down volume", "Mansfield relative strength"} <= _numbers(_stock(_any_symbol()))
 
 
-def test_volume_and_ud_values_still_appear_after_removing_the_threshold_table():
-    text = _stock_text(_any_symbol())
-    assert "Relative volume" in text
-    assert "Up/down volume" in text
+def test_no_author_s_conclusion_names_another():
+    for name, _, _, _, said in _stock(_any_symbol())["authors"]:
+        assert not any(other in said for other in ("Weinstein", "Neil", "Minervini") if other not in name)
 
 
-def test_oneil_box_shows_its_own_conclusion_not_weinsteins():
-    text = _stock_text(_any_symbol())
-    i = text.find("O'Neil</div>")
-    if i < 0:
-        i = text.find("O&#x27;Neil</div>")
-    assert i >= 0, "O'Neil box heading not found"
-    # The box's own footer note must not be empty of authorial content when
-    # there is evidence for it — checked structurally: the checklist renders.
-    assert "Relative strength 80 or better" in text[i:i + 2000]
-
-
-def test_interaction_notes_appear_only_when_there_is_something_to_say():
+def test_what_a_waiting_stock_waits_for_is_said():
     wait_symbol = _wait_symbol()
     if wait_symbol is None:
         pytest.skip("no WAIT symbol in the live snapshot")
-    text = _stock_text(wait_symbol)
-    assert "Where the readings interact" in text
+    assert any("waiting for" in n for n in _stock(wait_symbol)["notes"])
 
 
 def test_no_exception_across_a_sample_of_symbols():
     """A structural regression here would crash every stock page, not one."""
-    research = pd.read_csv(RESEARCH_PATH)
-    sample = research["Symbol"].dropna().astype(str).sample(
-        min(5, len(research)), random_state=0
-    )
-    for symbol in sample:
-        at = AppTest.from_file(ENTRYPOINT, default_timeout=60)
-        at.query_params["view"] = "Stock"
-        at.query_params["symbol"] = symbol
-        at.run()
-        assert not at.exception, f"{symbol}: {at.exception}"
+    for symbol in pd.read_csv(RESEARCH_PATH)["Symbol"].dropna().astype(str).sample(5, random_state=0):
+        assert _stock(symbol)["authors"]
 
 
-# --- the closing "Bottom line" card ------------------------------------------
+# --- one verdict ---------------------------------------------------------------
 
 
-def test_the_bottom_line_card_restates_the_top_action():
-    """It must be the same locked decision, not a second computed verdict."""
+def test_the_label_and_its_reason_are_the_published_ones():
+    """The page shows the locked decision, never a second one of its own."""
     symbol = _any_symbol()
-    research = pd.read_csv(RESEARCH_PATH)
-    action = str(research.loc[research["Symbol"] == symbol, "Action"].iloc[0])
-    text = _stock_text(symbol)
-    i = text.find("Bottom line</div>")
-    assert i >= 0
-    assert f'>{action}<' in text[i:i + 400]
+    research = pd.read_csv(RESEARCH_PATH).set_index("Symbol")
+    shown = _stock(symbol)
+    assert shown["row"]["a"] == research.at[symbol, "Action"] and shown["reason"] == site.plain(research.at[symbol, "Action_Reason"])
 
 
 def test_minervini_is_labelled_context_not_a_vote():
-    text = _stock_text(_any_symbol())
-    i = text.find("Bottom line</div>")
-    assert i >= 0
-    assert "not a vote" in text[i:i + 1500]
+    assert "Minervini’s reading is context, not a vote" in SITE_JS
 
 
 def test_a_full_template_pass_can_sit_beside_a_non_buy_action():
-    """ABB: Trend_Template_Score 8/8, Action HOLD. Proves Minervini doesn't vote."""
+    """Minervini does not vote: a stock can meet all eight and still not be a BUY."""
     research = pd.read_csv(RESEARCH_PATH)
-    if "ABB" not in research["Symbol"].values:
-        pytest.skip("ABB not in the live snapshot")
-    row = research.loc[research["Symbol"] == "ABB"].iloc[0]
-    if row.get("Trend_Template_Score") != 8:
-        pytest.skip("ABB no longer scores 8/8 in the live snapshot")
-    text = _stock_text("ABB")
-    i = text.find("Bottom line</div>")
-    assert i >= 0
-    window = text[i:i + 900]
-    assert "all eight trend-template criteria met" in window
-    assert f'>{row["Action"]}<' in window
+    found = research[(research["Trend_Template_Score"] == 8) & ~research["Action"].str.startswith("BUY")]
+    if found.empty:
+        pytest.skip("every full pass is a BUY today")
+    shown = _stock(found["Symbol"].iloc[0])
+    assert shown["authors"][2][2] == "8 of 8" and shown["row"]["a"] == found["Action"].iloc[0]
 
 
-def test_no_bottom_line_card_when_no_authority_has_anything_to_say():
+def test_an_author_with_nothing_to_say_says_nothing():
     """A row with no classifiable Stage, RS or v2.2 evidence yields no quotes."""
     from rs_stages import signal_card
 

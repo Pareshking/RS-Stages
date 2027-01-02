@@ -9,7 +9,7 @@ import pytest
 from rs_stages import buy_list, climb, live_test, prices, quant, signal_card
 from rs_stages.actions import action_reason
 from rs_stages.screener import TREND_TEMPLATE_CONDITIONS
-from rs_stages.ui import components as ui
+from rs_stages.ui import site
 from tests.test_record import _Clock, open_record, started, words  # noqa: F401
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -107,11 +107,11 @@ def test_a_new_listing_keeps_the_returns_it_has():
 
 
 def test_the_template_counts_only_what_can_be_measured():
-    row = pd.Series({f: True for f, _ in TREND_TEMPLATE_CONDITIONS} | {n: 1.0 for f, _ in TREND_TEMPLATE_CONDITIONS for n in signal_card.NEEDS[f]})
-    assert "8/8" in ui._cell("template", pd.concat([row, pd.Series({"Trend_Template_Score": 8})]), None, None)
-    new = pd.concat([row, pd.Series({"Trend_Template_Score": 5})])
-    new[["High_52W", "Low_52W", "RS_Score"]] = np.nan
-    assert "5/5" in ui._cell("template", new, None, None)
+    row = pd.Series({f: True for f, _ in TREND_TEMPLATE_CONDITIONS} | {n: 1.0 for f, _ in TREND_TEMPLATE_CONDITIONS for n in signal_card.NEEDS[f]} | {"Symbol": "NEW"})
+    counted = lambda r: site.stock(pd.DataFrame([r]), "NEW", None)["authors"][-1][2]  # noqa: E731
+    assert counted(row) == "8 of 8"
+    row[["High_52W", "Low_52W", "RS_Score"]] = np.nan
+    assert counted(row) == "5 of 5, 3 too early to tell"
 
 
 def test_the_buy_reason_does_not_deny_a_breakout():

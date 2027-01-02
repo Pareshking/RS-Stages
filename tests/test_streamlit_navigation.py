@@ -1,24 +1,29 @@
 """Regression coverage for Streamlit interaction/rerun failures.
 
 A plain HTTP health check only proves that the initial script can boot. This test
-explicitly changes the navigation widget and reruns the real production entrypoint,
+explicitly changes the page and reruns the real production entrypoint,
 which is the execution pattern that previously exposed the white-page crash.
 """
 
+import re
 from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
+
+from rs_stages.ui import site
+from tests.pages import SITE_JS, page, store
 
 # AppTest resolves a relative path against the file that calls it, which would
 # look for tests/app.py. The entrypoint under test is the repository's own.
 ENTRYPOINT = str(Path(__file__).resolve().parent.parent / "app.py")
 
+#: Every address the site has used. All of them must keep working.
 SECTIONS = {
-    "Today": ["Dashboard"],
-    "Stocks": ["Screener", "Setups"],
+    "Today": ["Today", "Dashboard"],
+    "Stocks": ["Stocks", "Screener", "Setups", "Surge"],
     "Market": ["Market", "Industries", "Movers"],
-    "Portfolios": ["Track record", "Surge portfolio", "Surge", "BUY portfolio", "Live test"],
-    "Guide": ["Methodology"],
+    "Portfolios": ["Portfolios", "Track record", "Surge portfolio", "BUY portfolio", "Live test"],
+    "Guide": ["Guide", "Methodology"],
 }
 
 
@@ -32,39 +37,63 @@ def _open(view=None, **params):
 
 
 def test_production_navigation_survives_repeated_reruns():
-    """Every page, reached the way a visitor does: a section, then a page in it."""
+    """Every page in one visit, in the order a visitor might open them, and back to the first."""
     at = _open()
-    assert at.session_state["view"] == "Dashboard"
-    for section, pages in [*SECTIONS.items(), ("Today", ["Dashboard"])]:
-        at.button_group(key="nav_section").set_value(section).run()
-        assert not at.exception and at.session_state["view"] == pages[0]
-        for page in pages[1:]:
-            at.button_group(key="nav_page").set_value(page).run()
-            assert not at.exception and at.session_state["view"] == page
-        assert pages == ["Dashboard"] or at.query_params["view"] == pages[-1]
+    assert page(at)["route"] == {"page": "today"}
+    first = store(at)
+    for view, name in [("Stocks", "stocks"), ("Stock", "stock"), ("Market", "market"), ("Portfolios", "portfolios"), ("Track record", "record"), ("Guide", "guide"), ("Today", "today")]:
+        at.query_params["view"] = view
+        at.run()
+        assert not at.exception and page(at)["route"]["page"] == name
+        assert (page(at)["detail"] is not None) == (name == "stock") and bool(at.button_group) == (name == "record")
+    assert store(at) == first                                   # so the browser is not sent it again
 
 
 def test_every_older_address_still_opens_its_page():
-    for view in [v for pages in SECTIONS.values() for v in pages] + ["Stock"]:
-        assert _open(view).session_state["view"] == view
-    for old, new in {"Clean Climb": "Surge", "Climb portfolio": "Surge portfolio"}.items():
-        at = _open(old)
-        assert at.session_state["view"] == new and at.query_params["view"] == new
-    assert _open("No such page").session_state["view"] == "Dashboard"
+    for section, views in SECTIONS.items():
+        for view in views:
+            got = page(_open(view))["route"]["page"]
+            assert got == ("record" if view == "Track record" else section.lower()), view
+    assert page(_open("Clean Climb"))["route"] == {"page": "stocks", "list": "scores"} and page(_open("Climb portfolio"))["route"] == {"page": "portfolios", "book": "Surge"}
+    assert page(_open("Live test"))["route"]["book"] == "S1" and page(_open("BUY portfolio"))["route"]["book"] == "BUY list"
+    assert page(_open("No such page"))["route"] == {"page": "today"}
 
 
-def test_the_search_box_opens_a_stock_and_the_address_follows():
-    at = _open("Market")
-    symbol = at.selectbox(key="find_stock").options[5].split(" · ")[0]
-    at.selectbox(key="find_stock").set_value(symbol).run()
-    assert not at.exception
-    assert at.session_state["view"] == "Stock" and at.session_state["symbol"] == symbol
-    assert at.query_params["symbol"] == symbol
-    at.button_group(key="nav_section").set_value("Today").run()
-    assert at.session_state["view"] == "Dashboard" and "symbol" not in at.query_params
+def test_every_link_in_the_page_script_is_an_address_the_site_knows():
+    linked = {v.replace("%20", " ") for v in re.findall(r"\?view=([A-Z][A-Za-z ]+)", SITE_JS)} | set(re.findall(r"view:'([^']+)'", SITE_JS))
+    assert linked and linked <= set(site.VIEWS)
+
+
+def test_the_page_script_reads_only_what_it_is_given():
+    """A field renamed in Python would otherwise show as "undefined" on the page."""
+    given = store(_open())
+    assert set(re.findall(r"\bD\.(\w+)", SITE_JS)) <= set(given) and set(re.findall(r"\bW\.(\w+)", SITE_JS)) <= set(given["w"])
+    live, past = given["P"]["Surge"]["live"], given["P"]["Surge"]["past"]
+    assert set(re.findall(r"\bL\.(r|eq|n|dd|dr|days|line|rank)\b", SITE_JS)) - {"rank"} <= set(live)
+    assert set(re.findall(r"\bq\.(cagr|end|dd|beat|vol|beta|te|wd|how|fell|luck|cols|cal|line)\b", SITE_JS)) <= set(past)
+
+
+def test_a_click_changes_the_address_and_nothing_else(monkeypatch):
+    """The browser reports an opened page; only the site's own keys reach the address."""
+    import app
+    asked = {}
+    monkeypatch.setattr(app, "state", {app.SITE: {"at": {"id": "1", "url": "?view=Stock&symbol=M%26M&evil=1"}}})
+    monkeypatch.setattr(app.st, "query_params", type("Q", (), {"from_dict": staticmethod(asked.update)}))
+    app._moved()
+    assert asked == {"view": "Stock", "symbol": "M&M"}
+
+
+def test_a_stock_address_brings_that_stock_and_leaving_it_drops_it():
+    at = _open("Stock", symbol="TCS")
+    assert page(at)["route"] == {"page": "stock", "symbol": "TCS"} and page(at)["detail"]["s"] == "TCS"
+    at.query_params.clear()
+    at.run()
+    assert page(at)["route"] == {"page": "today"} and page(at)["detail"] is None
+    assert page(_open("Stock"))["detail"]["authors"]              # no symbol: the strongest BUY stock
 
 
 def test_links_carry_their_filters():
-    at = _open("Screener", stage="Stage 1")
-    assert at.selectbox(key="screener_stage").value == "Stage 1 · Basing"
-    assert _open("Screener", list="BUY").button_group(key="screener_preset").value == "BUY"
+    assert page(_open("Screener", stage="Stage 1"))["route"] == {"page": "stocks", "stage": 1}
+    for name in ("BUY", "SELL", "VCP"):
+        assert page(_open("Screener", list=name))["route"] == {"page": "stocks", "list": name}
+    assert page(_open("Portfolios", list="S3", record="past"))["route"] == {"page": "portfolios", "book": "S3", "kind": "past"}

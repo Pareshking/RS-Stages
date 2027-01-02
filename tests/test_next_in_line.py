@@ -2,12 +2,12 @@
 from pathlib import Path
 
 import pandas as pd
-import pytest
-from streamlit.testing.v1 import AppTest
 
 from rs_stages.screener import next_in_line
+from tests.pages import fixed_words, store, texts
+from tests.test_streamlit_navigation import _open
 
-ENTRYPOINT = str(Path(__file__).resolve().parent.parent / "app.py")
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def _frame(n=120):
@@ -47,37 +47,18 @@ def test_missing_values_are_left_out():
     assert next_in_line(f)["Symbol"].iloc[0] == "S23"
 
 
-def _open():
-    at = AppTest.from_file(ENTRYPOINT, default_timeout=60)
-    at.query_params["view"] = "Setups"
-    at.run()
-    [c for c in at.segmented_control if c.label == "Setup"][0].set_value("Next in line").run()
-    assert not at.exception
-    return at
+def test_the_list_tells_its_faults_and_not_its_rule():
+    given = store(_open("Setups", list="Next in line"))
+    told = " ".join(given["setups"]["Next in line"])
+    for phrase in ("max drawdown was 36%", "lost 17% in 2025", "found by searching"):
+        assert phrase in told
+    every = " ".join(texts(given) + fixed_words())
+    assert "weekly close below" not in every and "21st to 90th" not in every
 
 
-def test_the_section_tells_its_faults_and_not_its_rule():
-    text = " ".join(m.value for m in _open().markdown)
-    for phrase in ("max drawdown was 36%", "lost 17% in 2025", "found by searching", "sorted by RS rank"):
-        assert phrase in text
-    assert "weekly close below" not in text and "21st to 90th" not in text
-
-
-def test_filters_do_not_renumber_the_places():
-    at = _open()
-    toggle = [t for t in at.toggle if t.key == "setups_liquid"][0]
-    toggle.set_value(False).run()
-    whole = " ".join(m.value for m in at.markdown)
-    toggle = [t for t in at.toggle if t.key == "setups_liquid"][0]
-    toggle.set_value(True).run()
-    assert not at.exception
-    assert "RS rank" in whole
-    published = pd.read_csv(Path(ENTRYPOINT).parent / "data" / "latest_research.csv")
-    assert next_in_line(published)["RS_Place"].between(21, 90).all()
-
-
-@pytest.mark.parametrize("sort", ["Closest to pivot", "RS (high to low)"])
-def test_other_sorts_still_work(sort):
-    at = _open()
-    [s for s in at.selectbox if s.label == "Sort by"][0].set_value(sort).run()
-    assert not at.exception
+def test_the_page_lists_exactly_these_stocks_in_this_order():
+    """The list opens strongest first, which is the order of the places, and no filter changes who is on it."""
+    published = pd.read_csv(ROOT / "data" / "latest_research.csv")
+    places = next_in_line(published)
+    assert places["RS_Place"].between(21, 90).all()
+    assert [r["s"] for r in store(_open("Setups"))["rows"] if "N" in r["set"]] == places["Symbol"].tolist()

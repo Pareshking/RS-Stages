@@ -37,7 +37,7 @@ Locked methodology includes calendar-date RS lookbacks, a 30-calendar-week MA, a
 | Universe | `rs_stages/screener.py` | Per-symbol locked fields and the trend series. |
 | Interpretation | `rs_stages/actions.py` | The nine-label guide Action mapping. |
 | Aggregation | `rs_stages/market.py`, `rs_stages/movers.py` | Breadth counts and day-over-day set differences. |
-| Presentation | `rs_stages/ui/`, `app.py` | Design tokens, HTML components and the pages. Reads published artifacts only. |
+| Presentation | `rs_stages/ui/`, `app.py` | The pages: `site.py` prepares numbers and sentences, `site.js` draws them (`docs/UI_SPEC.md`). Reads published artifacts only. |
 | Audit | `scripts/real_data_audit.py` | Independent reconciliation, then publishes the artifacts. |
 
 ## Published Artifacts

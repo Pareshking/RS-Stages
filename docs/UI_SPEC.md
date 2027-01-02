@@ -1,23 +1,32 @@
 # RS-Stages UI Specification
 
-**Status:** v4.0, 27 December 2026. Replaces the v3.0 design, which copied WealthStar. The owner asked for a new design
-based on the data. What the site measures and publishes did not change.
+**Status:** v5.0, 2 January 2027. Replaces v4.0 (27 December 2026). The owner approved a clickable prototype of every page
+before it was built. What the site measures and publishes did not change.
 
-The UI is a quantitative research product. Compared with screener.in and TradingView's India pages before it was drawn:
-few top-level sections, a stock search on every page, company names beside symbols, readable type.
+## How it is built
+
+- The browser draws every page except the full record. `rs_stages/ui/site.py` prepares the numbers and **every sentence that changes
+  with them**; `site.js` and `site.css` draw them; `words.py` has the fixed texts and `books.py` the paper portfolios.
+- Two components share the work. `surge_store` brings the day's data and the script, once per visit. `surge_site` shows the pages and
+  receives only the route and the open stock, so a click is drawn at once and costs about 20 KB.
+- The address decides the page. A click is drawn first, then reported to Python, which changes the address. Back, bookmarks and links all work.
+- The full record (`Track record`) is still built from Streamlit's own widgets, with `components.py` and `theme.py`.
+- After changing `site.js`, run `tests/browser/check.js`. It clicks every page, tries rare days and checks accessibility at four widths. The
+  tests on GitHub run it too. pytest reads only what the pages are given (`tests/pages.py`).
 
 ## Design system
 
-- **One typeface**: Inter, served from `static/`, tabular figures everywhere. Sizes in `rem`.
-- **White page, ink for structure.** Controls, headings and size bars are black or grey. No tinted cards or shadows.
-- **Colour only carries meaning**: a Stage, a gain or loss, an Action. It never stands alone; a word, sign or tick is beside it.
-- **Stage colours**: Stage 1 `#4a63c9`, Stage 2 `#12805c`, Stage 3 `#eaa800`, Stage 4 `#cf4337`. Checked for colour-blind
-  separation. Chart lines use `charts.SERIES` in fixed order.
-- **One scale per plot.** Two measures get two panels, never two axes. The legend shows values and follows the pointer.
-- **Tables**: the stock name stays in view when a table scrolls sideways; phones show fewer columns.
-- **Say the finding first.** A page opens with what the data says, in plain words. Terms are explained in the Guide.
+- **Two typefaces**, both served from `static/`: Mona Sans, narrow and heavy, for headings; Inter with tabular figures for the rest.
+- **White page, no cards or shadows.** Space and headings separate the parts.
+- **Colour only carries meaning**, and never stands alone; a word, sign or tick is beside it. Teal and green: above the 30-week MA, or up.
+  Orange and red: below, or down. **Blue is Surge**, everywhere.
+- **Every heading says the finding**, with the figure in it: "Two in three stocks are weak". The sentence is written from the data, so it must stay
+  true on any day: with a tie, with nothing bought, and with no earlier data.
+- **The map** on Today: one tile per stock, grouped by industry. One press colours it by trend, by the last day or by three months.
+- **One scale per plot.** Two measures get two panels, never two axes. The line under a chart shows its values and follows the pointer.
+- **No sideways scrolling** on a phone, except the table of monthly returns. Phones show fewer columns.
 - Industries with fewer than 5 stocks are not ranked beside the others.
-- Tokens live in `rs_stages/ui/theme.py`, components in `rs_stages/ui/components.py`. Add there, not in `app.py`.
+- Accessibility: WCAG 2.1 AA, checked with axe at 320, 390, 800 and 1300 px.
 
 What stays ours: the universe, the NSE `Industry` classification, the Stage vocabulary, the RS bands, the nine-label Action framework.
 
@@ -33,7 +42,7 @@ There is no F&O/Positioning tab: the repository has no derivatives data and `doc
 - No giant cards whose only purpose is displaying raw numbers.
 - Percentages, multiples, INR values and RS scores are human-formatted.
 - Mobile layout must remain usable.
-- Stock pages use an actual interactive financial chart driven by repository-supplied data. TradingView Lightweight Charts is the library, used for the price/10W/30W panel and the breadth trend.
+- Stock pages use an actual interactive financial chart driven by repository-supplied data. The site draws them itself; the full record uses TradingView Lightweight Charts.
 - Chart lines are recomputed in the UI from the published Close series using the locked quant functions. Moving averages are never read from a stored copy, so a drawn line cannot drift from the definition it claims to show.
 - When a published artifact is absent, the affected section renders an explicit named notice saying what is missing and how to publish it. It never renders a zero, a placeholder or a flat line.
 - Never use an Advanced Chart widget that silently substitutes an unsupported/default symbol.
@@ -42,24 +51,18 @@ There is no F&O/Positioning tab: the repository has no derivatives data and `doc
 
 ## Navigation
 
-Five sections, a second row of pages where a section has more than one, and a stock search. The address carries the page and its
-filters (`?view=Screener&industry=Healthcare`, `?view=Stock&symbol=TCS`). Older addresses must keep working.
+Five sections and a stock search, on every page. The address carries the page and its filters (`?view=Stocks&industry=Healthcare`,
+`?view=Stock&symbol=TCS`). **Every address the site has ever used must keep working** (`site.VIEWS`).
 
-| Section | Page (`view`) | Answers |
+| Section (`view`) | Answers | Older addresses |
 | --- | --- | --- |
-| Today | `Dashboard` | Is the market healthy, which BUY stocks are strongest, what changed? |
-| Stocks | All stocks (`Screener`) | The full list, with filters and three column sets. Action is the last column. |
-| | `Setups` | Lists whose pattern may come before a move. |
-| Market | Overview (`Market`) | How many stocks take part, and how that moved. |
-| | `Industries` | Industries by median RS. |
-| | What changed (`Movers`) | Stocks that crossed a line between the last two closes, one kind at a time. |
-| Portfolios | `Track record` | How every paper portfolio is doing: by period, day, week, month, quarter and year. One choice, live record or backtest, applies to the whole page; the two are never joined into one figure. All portfolios start on 31 Dec 2026. Surge carries the "Main" tag and comes first; The Surge variants, the BUY portfolio and S1 to S6 are called experiments. Beside any backtest figure the page says how the rule was chosen. |
-| | `Surge portfolio` | The 20-stock paper portfolio picked by surge score. |
-| | Surge scores (`Surge`) | Every stock's score. |
-| | `BUY portfolio` | The 20-stock paper portfolio that follows the site's BUY list and sells below RS 50. |
-| | `Live test` | Six fixed lists followed for a year. |
-| Guide | `Methodology` | What the numbers mean, what Surge is (never its formula, nor Next in line's), and the published stage, RS and signal formulas, and a glossary. |
-| (search, or any stock name) | `Stock` | One stock. |
+| `Today` | How many stocks are strong, how is Surge doing, what changed, which BUY stocks does Surge not hold? | `Dashboard` |
+| `Stocks` | Every stock, by label, ready-made list, industry, stage or name. Action is the last column. | `Screener`, `Setups`, `Surge` (the top 50 scores), `Clean Climb` |
+| `Market` | The four stages, how many stocks take part over time, industries, and every stock that crossed a line. | `Industries`, `Movers` |
+| `Portfolios` | Every paper portfolio, its stocks and its closed trades. One choice, live record or backtest, applies to the whole page; the two are never joined. Surge is the main one and comes first; the others are experiments, opened with a button. Beside any backtest figure the page says how the rule was chosen and how deep it fell. | `Surge portfolio`, `Climb portfolio`, `BUY portfolio`, `Live test` |
+| `Track record` | The full record of one portfolio: by day, week, month, quarter and year, risk, costs and downloads. Opened from Portfolios. | |
+| `Guide` | The map, the stages, RS, the labels, what Surge is (never its formula, nor Next in line's), how far to trust BUY, a glossary and the exact rules. | `Methodology` |
+| `Stock` (search, or any stock's name) | One stock. | |
 
 ## Terminology
 
@@ -106,11 +109,11 @@ The screener's **Action column must be the final column** so the table reads as 
 
 The stock page must present, in order:
 
-1. Symbol/company/industry.
-2. Large semantic Action treatment and exact reason.
-3. Stage + RS + RS band.
-4. Breakout/confirmation and timing warnings.
-5. Price + 30W MA interactive chart.
+1. Company, symbol, industry, price and the date of the close.
+2. Action and its exact reason, and whether a paper portfolio holds the stock.
+3. A warning when it fell fast or stands far above its 30-week MA.
+4. An interactive price chart with the 10-week and 30-week MA.
+5. Stage, RS and returns, and its place among the stocks of its industry.
 6. Evidence checklist(s), **one box per authority, never one flat mixed
    list**. Weinstein (trend-health, 5 conditions), O'Neil (leadership and
    confirmation, 3-5 conditions depending on whether v2.2 fields are
@@ -131,42 +134,27 @@ The stock page must present, in order:
    score on 26 Aug 2026 while trend-health was already itemized, and O'Neil
    had no box or checklist of his own at all, his evidence scattered across
    a flat "Signal card" and a flat threshold table shared with Weinstein's.
-7. Calculation detail with properly formatted values.
-8. Method/source note.
-9. **Bottom line** — the same Action and reason from item 2, restated after
-   all three boxes, with each authority's own conclusion sentence quoted
-   beneath it (omitted per authority when that authority has nothing to
-   say). This is presentation only: it computes nothing, calling the same
-   `weinstein_line` / `oneil_line` / `minervini_line` functions the boxes
-   already call. Minervini's line is explicitly labelled context, not a
-   vote — `action_for()` never reads a v2.2 field, so a full trend-template
-   pass can and does sit beside a plain HOLD. A second, independently
-   computed verdict must never be built here: that would let two "final
-   answers" disagree on one page, which defeats the reason Action is
-   locked to begin with.
+7. Every published number with its meaning, folded away under "All numbers for this stock".
 
-## Visual language
+The page has one verdict: the published Action, shown once at the top. A second, independently computed verdict must never be built:
+two "final answers" could then disagree on one page. Minervini's reading is explicitly labelled context, not a vote, because `action_for()`
+never reads a v2.2 field: a full trend-template pass can and does sit beside a plain HOLD. (Until January 2027 a "Bottom line" card repeated
+the Action at the end of the page. The new page is shorter and keeps it in the first screen.)
 
-Use subtle semantic accents:
+## Action colours
 
-- Green: BUY / BUY★ and positive confirmation.
-- Blue: HOLD / neutral leadership.
-- Amber: WAIT / WATCH.
-- Orange: REDUCE.
-- Red: SELL / AVOID.
-
-Accents should be restrained; the page must remain predominantly white/light neutral.
+Green: BUY and BUY★. Red: REDUCE, SELL and AVOID. Everything else is black. The word is always there.
 
 ## Quantitative integrity
 
 UI filters are presentation-only and must never recompute the RS ranking universe. The Action layer consumes validated outputs and cannot fabricate missing quantitative evidence.
 
-## v2.2 — the Setups view and pre-breakout presentation
+## v2.2: the ready-made lists (formerly the Setups view)
 
 ### Why this view exists
 
-Setups sits beside the full list because it answers the question the
-rest of the terminal cannot: not what a stock is, but whether its structure says
+These lists sit beside the full list because they answer the question the
+rest of the site cannot: not what a stock is, but whether its structure says
 a move may be near. Everything in it is anticipatory and must be worded as such.
 No copy in this view may assert that a move will happen.
 
@@ -195,8 +183,8 @@ confirmed (a trend already established). None is better than another, and the
 view must not imply a ranking between them.
 
 What does rank is how many a name satisfies at once. Every row therefore carries
-an **evidence count** over the four conditions, a **Multiple setups (2+)** section
-selects the names carrying more than one, and "Most conditions met" is a sort. The default sort is RS, which the table shows.
+an evidence count over the four conditions, and the list **Multiple setups (2+)**
+holds the names carrying more than one. Every list opens strongest first, by RS.
 Without it each condition is a separate list and the reader has no way to see
 that a name appears on several — which is the one thing the four lists jointly
 know and none of them can say alone.
@@ -205,23 +193,16 @@ The count is composed from published fields and introduces no new rule, exactly
 as the Screener presets do. It is presentation, not a published field: it never
 enters the snapshot and no Action reads it.
 
-### Screener presets
+### Ready-made lists
 
-One-click lists, each a composition of already-published fields in the
-source books' terms. A preset may **never** introduce a rule that does not
-already exist as a published field:
-
-`BUY`, `SELL`, `VCP`, `RS line new high before price`, `Trend template`.
-
-Each carries a one-line description saying what it holds. `Trend
-template` must additionally state that its thresholds are provisional.
+Each is a composition of already-published fields in the source books' terms. A list may **never** introduce a rule that does not
+already exist as a published field. Each says what it holds, and, for the chart patterns, what such stocks did next in the test.
 
 ### Provisional thresholds must stay labelled
 
 Three trend-template thresholds are the source's stated values for a different
 market and era and have not been validated against NSE history. Every surface
-that displays a trend-template result — the Setups view, the preset
-description, the Stock page block, the signal card and the Methodology page —
+that displays a trend-template result (the list, the stock page and the Guide)
 must mark them provisional. Removing that label requires validation evidence,
 not a UI decision.
 
@@ -230,7 +211,7 @@ not a UI decision.
 A snapshot published before v2.2 carries none of these fields. The UI must
 detect their absence through the declared `V22_FIELDS` list and say so plainly,
 naming what is missing and how to regenerate it. It must not render an empty
-Setups view, substitute a default, or let a preset silently return zero rows as
+list, substitute a default, or let a list silently return zero rows as
 though nothing qualified — an absent field and an unsatisfied condition are
 different facts and must read differently.
 
