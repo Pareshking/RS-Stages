@@ -3,12 +3,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import app
 from rs_stages import climb
+from rs_stages.ui import books as books_
+from rs_stages.ui import site
 from scripts import data_checks as c
+from tests.pages import page
 from tests.test_audit_2026_12_31 import books, found  # noqa: F401
 from tests.test_climb import DAYS, NAMES
-from tests.test_record import words
 from tests.test_streamlit_navigation import _open
 
 D = pd.Timestamp
@@ -18,8 +19,8 @@ D = pd.Timestamp
 
 @pytest.mark.parametrize("typed", ["cupid", "CUPID "])
 def test_a_symbol_opens_its_stock_however_it_is_typed(typed):
-    page = words(_open("Stock", symbol=typed))
-    assert "is not covered here" not in page and "Cupid" in page
+    shown = page(_open("Stock", symbol=typed))
+    assert shown["route"]["symbol"] == shown["detail"]["s"] == "CUPID" and len(shown["detail"]["authors"]) == 3
 
 
 class Panel:
@@ -31,24 +32,24 @@ class Panel:
 
 
 @pytest.mark.parametrize("since, told", [(0, True), (1, True), (62, True), (63, False)])
-def test_a_sudden_fall_stays_on_the_page_for_63_sessions(monkeypatch, since, told):
+def test_a_sudden_fall_stays_on_the_page_for_63_sessions(since, told):
     close = [100.0] * 100 + [90.0, 80.0] + [80.0] * since                                   # exactly -20%
     days = pd.bdate_range("2026-01-01", periods=len(close))
-    monkeypatch.setattr(app, "cached_panel", lambda: (Panel(pd.Series(close, days)),))
-    said = app.sudden_fall("X", "HOLD")
-    assert bool(said) is told and (not told or app.fmt_date(days[101]) in said) and app.sudden_fall("X", "SELL") == ""
+    panel = Panel(pd.Series(close, days))
+    said, means = site.sudden_fall("X", "HOLD", panel)
+    assert bool(said) is bool(means) is told and (not told or books_.fmt_date(days[101]) in said) and site.sudden_fall("X", "SELL", panel) == ("", "")
 
 
 def test_only_whole_months_are_counted():
     track = pd.DataFrame({"a": 1.0}, index=pd.bdate_range("2026-12-31", "2027-02-10"))
-    assert app.finished_months(track).index[-1] == D("2027-01-29")
-    assert len(app.finished_months(track[:"2027-01-29"])) == len(track[:"2027-01-29"])      # January's last session
-    assert len(app.finished_months(track["2027-01-01":"2027-01-15"])) == 0
+    assert books_.finished_months(track).index[-1] == D("2027-01-29")
+    assert len(books_.finished_months(track[:"2027-01-29"])) == len(track[:"2027-01-29"])      # January's last session
+    assert len(books_.finished_months(track["2027-01-01":"2027-01-15"])) == 0
 
 
 def test_the_next_check_is_not_promised_for_a_week_that_is_over():
-    assert app.next_check(D("2026-12-31")).startswith("Next check") and "close is in" in app.next_check(D("2027-01-01"))
-    assert "close is in" in app.next_check(D("2027-03-25")) or D("2027-03-26") not in climb._closed()         # Good Friday
+    assert books_.next_check(D("2026-12-31")).startswith("Next check") and "close is in" in books_.next_check(D("2027-01-01"))
+    assert "close is in" in books_.next_check(D("2027-03-25")) or D("2027-03-26") not in climb._closed()         # Good Friday
 
 
 # --- the nightly checks: no false alarm --------------------------------------------

@@ -2,10 +2,10 @@
 import numpy as np
 import pandas as pd
 import pytest
-from streamlit.testing.v1 import AppTest
 
 from rs_stages import climb as c
-from tests.test_streamlit_navigation import ENTRYPOINT
+from tests.pages import store
+from tests.test_streamlit_navigation import _open
 
 DAYS = pd.bdate_range("2025-06-02", "2027-02-12")
 NAMES = [f"A{i:02d}" for i in range(30)]
@@ -141,12 +141,9 @@ def test_portfolio_page_after_it_has_started(tmp_path, monkeypatch):
     held.to_csv(tmp_path / "holdings.csv", index=False); trades.to_csv(tmp_path / "trades.csv", index=False); track.to_csv(tmp_path / "track.csv")
     data = c.load(tmp_path)
     monkeypatch.setattr(c, "load", lambda: data)
-    at = AppTest.from_file(ENTRYPOINT, default_timeout=30)
-    at.query_params["view"] = "Surge portfolio"
-    at.run()
-    assert not at.exception
-    page = " ".join(m.value for m in at.markdown)
-    assert "Current holdings" in page and "Closed trades" in page and "26 Feb 2027" in page
+    surge = store(_open("Surge portfolio"))["P"]["Surge"]
+    assert len(surge["hold"]) == 20 and abs(sum(h[1] for h in surge["hold"]) - 100) < 0.2
+    assert surge["done"] == [["A29", f"{DAYS[-30]:%-d %b %Y}", f"{DAYS[-1]:%-d %b %Y}", 10.0]] and "26 February" in " ".join(surge["how"])
 
 
 def test_the_daily_job_reads_enough_prices_for_a_settled_average():

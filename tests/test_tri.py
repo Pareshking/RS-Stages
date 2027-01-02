@@ -1,13 +1,17 @@
 """The Nifty 500 TRI: read from the index site, checked, only added to, and lined up with the portfolios."""
 import io
 import json
+import re
 
 import pandas as pd
 import pytest
 
 from rs_stages import prices, record
 from scripts import tri_update
-from tests.test_app_interactions import _app, _markdown
+from rs_stages.ui import words
+from tests.pages import store
+from tests.pages import words as words_of
+from tests.test_streamlit_navigation import _open
 
 DAYS = pd.DatetimeIndex(["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24"], name="date")
 
@@ -60,9 +64,9 @@ def test_the_index_starts_on_the_day_the_stocks_were_bought():
 
 
 def test_the_track_record_is_compared_with_the_tri_first():
-    app = _app("Track record")
+    app = _open("Track record")
     pick = [s for s in app.selectbox if s.label == "Benchmark"][0]
-    assert pick.value == "Nifty 500 TRI" and "the Nifty 500 TRI" in _markdown(app)
+    assert pick.value == "Nifty 500 TRI" and "the Nifty 500 TRI" in words_of(app)
     for other in pick.options[1:]:
         app.session_state["record_against"] = other
         app.run()
@@ -70,9 +74,8 @@ def test_the_track_record_is_compared_with_the_tri_first():
 
 
 def test_each_setup_says_what_to_expect():
-    app = _app("Setups")
-    for name in ("Trend template", "RS line new high before price", "VCP", "Stage 1 ready", "Next in line", "Multiple setups (2+)"):
-        app.session_state["setups_group"] = name
-        app.run()
-        text = _markdown(app)
-        assert text.count("What to expect:") == 1 or "No stock currently matches" in text, name
+    given = store(_open("Setups"))
+    for name in words.SETUPS:
+        what, usual, numbers = given["setups"][name]
+        assert what and usual and re.search(r"\d+ of 100 rose", numbers), name
+    assert "53 of 100" in given["average"]

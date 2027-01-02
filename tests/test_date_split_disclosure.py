@@ -15,6 +15,7 @@ import pandas as pd
 from streamlit.testing.v1 import AppTest
 
 from rs_stages.ui.loaders import RESEARCH_PATH
+from tests.pages import page, texts
 
 ENTRYPOINT = str(Path(__file__).resolve().parent.parent / "app.py")
 
@@ -39,7 +40,7 @@ def _app(view: str) -> AppTest:
 
 
 def _rendered_text(at: AppTest) -> str:
-    return " ".join(m.value for m in at.markdown)
+    return " ".join(texts(page(at)["notes"]))
 
 
 def test_header_and_dashboard_agree_with_the_file_on_disk():

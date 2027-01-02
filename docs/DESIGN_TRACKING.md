@@ -1,5 +1,9 @@
 # Following the Paresh redesign
 
+**2 Jan 2027: this site now has its own design** (`docs/UI_SPEC.md`, v5.0). The owner approved a prototype of all pages and then its building.
+It took the method and the style of writing from the Paresh work: a finding in every heading, one colour for the list, an answer on the first screen.
+It did not take the layout. Of the ideas below, the headings and Surge near the top of Today are done; the other three still wait.
+
 The owner, 29 Dec 2026: keep track of the redesign of the Paresh site, which is made with a group of experts, so this site can learn from it.
 Read this before changing how a page here looks. The latest state is in the Paresh repository; this file says what to look for and what was decided for this site.
 

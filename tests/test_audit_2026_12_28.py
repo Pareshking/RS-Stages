@@ -9,6 +9,7 @@ from rs_stages import prices, record, signal_card
 from rs_stages.actions import action_for, action_reason
 from rs_stages.screener import TREND_HEALTH_CONDITIONS, TREND_TEMPLATE_CONDITIONS
 from rs_stages.ui import components as ui
+from rs_stages.ui import site
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -33,8 +34,8 @@ def test_a_new_listing_is_not_marked_as_failing():
                     | {f: False for f, _ in TREND_TEMPLATE_CONDITIONS if f != "TT5_Above_50"})
     answers = [(label, signal_card.answer(new, f)) for f, label in TREND_TEMPLATE_CONDITIONS]
     assert ui.met_count(answers) == (1, 7)
-    html = ui.checklist(answers)
-    assert "✕" not in html and html.count("too little history to tell") == 7 and "too little price history" in html
+    shown = site.stock(pd.DataFrame([new.to_dict() | {"Symbol": "NEW"}]), "NEW", None)["authors"][-1]
+    assert shown[2] == "1 of 1, 7 too early to tell" and [a for _, a in shown[3]].count(None) == 7 and 0 not in [a for _, a in shown[3]]
     assert dict(signal_card.oneil_checklist(new))["Relative strength 80 or better (leadership)"] is None
     old = new.fillna(5.0)
     assert None not in [signal_card.answer(old, f) for f, _ in TREND_TEMPLATE_CONDITIONS]

@@ -1,89 +1,58 @@
-"""Interaction coverage for the views that gained controls.
+"""The addresses and lists behind the controls of the Stocks and Market pages.
 
-These drive the real entrypoint through Streamlit's AppTest, which re-executes
-the script exactly as a user interaction does. A control that renders but does
-nothing on rerun would pass a smoke test and fail here.
+The controls themselves run in the browser: `tests/browser/check.js` clicks them.
 """
-import html
-from pathlib import Path
-
+import pandas as pd
 import pytest
-from streamlit.testing.v1 import AppTest
 
-ENTRYPOINT = str(Path(__file__).resolve().parent.parent / "app.py")
+from rs_stages.market import industry_leadership
+from rs_stages.movers import transitions
+from rs_stages.ui import site
+from rs_stages.ui.loaders import load_snapshot
+from tests.pages import page, store
+from tests.test_streamlit_navigation import _open
 
-
-def _app(view: str) -> AppTest:
-    at = AppTest.from_file(ENTRYPOINT, default_timeout=60)
-    at.query_params["view"] = view
-    at.run()
-    assert not at.exception
-    return at
+SNAP = load_snapshot()
 
 
-def _markdown(at: AppTest) -> str:
-    return " ".join(m.value for m in at.markdown)
+def test_every_industry_opens_its_own_stocks():
+    given = store(_open("Industries"))
+    for name, stocks in SNAP.research.groupby("Industry")["Symbol"]:
+        asked = site.route({"view": "Industries", "industry": name}, set(), SNAP.research["Industry"].unique().tolist())
+        assert asked["page"] == "stocks" and {r["s"] for r in given["rows"] if r["i"] == asked["industry"]} == set(stocks), name
 
 
-def test_industry_table_sorts_by_every_offered_column():
-    at = _app("Industries")
-    sort = [s for s in at.selectbox if s.label == "Sort by"][0]
-    for option in sort.options:
-        sort.set_value(option)
-        at.run(timeout=60)
-        assert not at.exception, f"sorting by {option} raised"
-        sort = [s for s in at.selectbox if s.label == "Sort by"][0]
-        assert sort.value == option
+def test_an_industry_with_an_ampersand_survives_the_address():
+    at = _open("Industries", industry="Metals & Mining")
+    assert page(at)["route"] == {"page": "stocks", "industry": "Metals, mining"}
 
 
-def test_selecting_an_industry_reveals_its_constituents():
-    at = _app("Industries")
-    pick = [s for s in at.selectbox if s.label == "Show stocks in"][0]
-    assert pick.value == "None"
-    assert "Stages in" not in _markdown(at)
-
-    industry = next(o for o in pick.options if o != "None")
-    pick.set_value(industry)
-    at.run(timeout=60)
-    assert not at.exception
-    body = _markdown(at)
-    # Industry names carry ampersands; they reach the page HTML-escaped.
-    assert f"Stages in {html.escape(industry)}" in body
-    # The constituents render as the dense table, not a bare list.
-    assert "ws-table" in body
+def test_without_an_industry_the_market_page_opens():
+    assert page(_open("Industries"))["route"] == {"page": "market"} == page(_open("Industries", industry="No such thing"))["route"]
 
 
-def test_clearing_the_industry_selection_hides_the_drill_down():
-    at = _app("Industries")
-    pick = [s for s in at.selectbox if s.label == "Show stocks in"][0]
-    industry = next(o for o in pick.options if o != "None")
-    pick.set_value(industry); at.run(timeout=60)
-    assert "Stages in" in _markdown(at)
-
-    pick = [s for s in at.selectbox if s.label == "Show stocks in"][0]
-    pick.set_value("None"); at.run(timeout=60)
-    assert not at.exception
-    assert "Stages in" not in _markdown(at)
+def test_the_industry_table_holds_every_industry():
+    ranked = industry_leadership(SNAP.research)
+    shown = store(_open("Market"))["I"]
+    assert [r[1] for r in shown] == ranked["Stocks"].tolist() and sum(r[1] for r in shown) == SNAP.research["Industry"].notna().sum()
 
 
-def test_movers_puts_every_group_member_somewhere_reachable():
-    """A group larger than the inline cap must expose the rest, not drop it."""
-    at = _app("Movers")
-    body = _markdown(at)
-    if "Nothing changed state" in body or "unavailable" in body:
+def test_every_changed_stock_is_reachable():
+    """No group is cut short on its way to the page: the page shows 20 and a button for the rest."""
+    if SNAP.previous is None:
         pytest.skip("no previous snapshot published in this checkout")
-    # Any group beyond the inline cap gets an expander naming the remainder.
-    expanders = [e.label for e in at.expander]
-    for label in expanders:
-        assert "Show the remaining" in label
+    shown = {len(g[2]) for g in store(_open("Movers"))["CH"]}
+    assert {len(g["rows"]) for g in transitions(SNAP.research, SNAP.previous).values()} <= shown
 
 
-def test_screener_filters_rerun_without_error():
-    at = _app("Screener")
-    stage = at.selectbox[1] if len(at.selectbox) > 1 else None
-    sort = [s for s in at.selectbox if s.label == "Sort by"][0]
-    for option in sort.options:
-        sort.set_value(option)
-        at.run(timeout=60)
-        assert not at.exception, f"sorting the screener by {option} raised"
-        sort = [s for s in at.selectbox if s.label == "Sort by"][0]
+@pytest.mark.parametrize("stage", [1, 2, 3, 4])
+def test_a_stage_in_the_address_is_understood(stage):
+    at = _open("Screener", stage=f"Stage {stage}")
+    assert page(at)["route"] == {"page": "stocks", "stage": stage}
+    assert sum(r["st"] == stage for r in store(at)["rows"]) == SNAP.research["Stage"].astype(str).str.startswith(f"Stage {stage}").sum()
+
+
+def test_the_stocks_are_sent_once_each_and_strongest_first():
+    rows = store(_open("Stocks"))["rows"]
+    rs = pd.Series([r["rs"] for r in rows], dtype=float).dropna()
+    assert sorted(r["s"] for r in rows) == sorted(SNAP.research["Symbol"]) and rs.is_monotonic_decreasing

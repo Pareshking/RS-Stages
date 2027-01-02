@@ -4,9 +4,9 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from streamlit.testing.v1 import AppTest
-
 from rs_stages import signal_card
+from tests.pages import page, store
+from tests.test_streamlit_navigation import _open
 
 GOOD = {"Above_MA_30W": True, "MA_30W_Rising": True, "Mansfield_RS": 0.1, "RS_Score": 80, "U_D": 1.31, "In_Buy_Range": True, "Trend_Template_Pass": True}
 
@@ -44,14 +44,9 @@ def test_on_published_data_it_is_a_small_part_of_buy():
         assert listed["Action"].isin(["BUY", "BUY★"]).all()
 
 
-@pytest.mark.parametrize("page, group", [("Setups", "setups_group"), ("Screener", "screener_preset")])
-def test_both_pages_open_the_list(page, group):
-    at = AppTest.from_file(str(Path(__file__).parents[1] / "app.py"), default_timeout=60)
-    at.query_params["view"] = page
-    at.run()
-    at.button_group(key=group).set_value("All three authors").run()
-    assert not at.exception
+@pytest.mark.parametrize("view", ["Setups", "Screener"])
+def test_both_addresses_open_the_list(view):
+    at = _open(view, list="All three authors")
     data = pd.read_csv(Path(__file__).parents[1] / "data" / "latest_research.csv")
-    listed = set(data.loc[signal_card.all_three(data), "Symbol"])
-    shown = "".join(m.value for m in at.markdown)
-    assert all(symbol in shown for symbol in listed) or not listed
+    assert page(at)["route"] == {"page": "stocks", "list": "All three authors"}
+    assert {r["s"] for r in store(at)["rows"] if "A" in r["set"]} == set(data.loc[signal_card.all_three(data), "Symbol"])

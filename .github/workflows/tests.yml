@@ -60,3 +60,25 @@ jobs:
           cat /tmp/streamlit.log
       - name: Run tests
         run: python -m pytest -q
+
+  # The pages are drawn in the browser, where pytest cannot look: open, click and measure them there.
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip && python -m pip install -r requirements.txt
+          npm install --no-save --prefix "$RUNNER_TEMP/web" playwright axe-core
+          "$RUNNER_TEMP/web/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Open and click every page
+        run: |
+          python -m streamlit run app.py --server.headless true --server.port 8501 > /tmp/streamlit.log 2>&1 &
+          trap 'kill %1 2>/dev/null || true' EXIT
+          for i in $(seq 30); do curl -sf http://127.0.0.1:8501/ > /dev/null && break; sleep 1; done
+          NODE_PATH="$RUNNER_TEMP/web/node_modules" node tests/browser/check.js http://127.0.0.1:8501/ || { cat /tmp/streamlit.log; exit 1; }

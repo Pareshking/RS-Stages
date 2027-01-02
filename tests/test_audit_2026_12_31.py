@@ -1,6 +1,4 @@
 """The faults the expert audit of 31 Dec 2026 found, so none comes back."""
-import re
-
 import numpy as np
 import pandas as pd
 import pytest
@@ -8,8 +6,8 @@ import pytest
 from rs_stages import climb, live_test, signal_card
 from rs_stages.ui import components as ui
 from scripts import data_checks as c
+from tests.pages import SITE_JS, page, store, words
 from tests.test_climb import DAYS, NAMES, market
-from tests.test_record import words
 from tests.test_streamlit_navigation import _open
 
 COVERED = set(pd.read_csv(climb.ROOT.parent / "data" / "latest_research.csv")["Symbol"])
@@ -19,23 +17,21 @@ COVERED = set(pd.read_csv(climb.ROOT.parent / "data" / "latest_research.csv")["S
 
 def test_a_stock_outside_the_index_says_so_and_never_opens_another():
     at = _open("Stock", symbol="NOSUCHCO")
-    page = words(at)
-    assert "NOSUCHCO is not covered here" in page and "Three ways to read it" not in page
+    shown = page(at)["detail"]
+    assert shown["missing"][0] == "NOSUCHCO is not covered here" and "authors" not in shown
     assert at.query_params["symbol"] == ["NOSUCHCO"] or at.query_params["symbol"] == "NOSUCHCO"
-    assert "is not covered here" not in words(_open("Stock", symbol="<b>x</b>"))         # only what can be a symbol is repeated
+    assert "missing" not in page(_open("Stock", symbol="<b>x</b>"))["detail"]            # only what can be a symbol is repeated
 
 
 def test_live_test_links_only_stocks_that_have_a_page():
-    page = words(_open("Live test"))
-    linked = set(re.findall(r'view=Stock&amp;symbol=([^"&]+)"', page))
+    given = store(_open("Live test"))
     picks = set(pd.read_csv(live_test.ROOT / "picks.csv")["symbol"])
-    assert picks - COVERED and {s.replace("%26", "&") for s in linked} <= COVERED
-    assert all(f'<span class="sym">{ui.esc(s)}</span>' in page for s in picks)
+    assert picks - COVERED and {h[0] for k in live_test.RULES for h in given["P"][k]["hold"]} == picks
+    assert {r["s"] for r in given["rows"]} == COVERED and "${x?link(x):esc(h[0])}" in SITE_JS    # x: the stock's row, if it has one
 
 
 def test_symbols_without_a_page_are_written_without_a_link():
     assert "href" not in ui.symbol_cell("X", "X Ltd", False) and "X Ltd" in ui.symbol_cell("X", "X Ltd", False)
-    assert ui.pill_row([("A", ""), ("B", "")], known={"A"}).count("href") == 1
 
 
 # --- a fast fall under a strong label ------------------------------------------
@@ -64,9 +60,12 @@ def test_costs_alone_are_not_shown_as_results(evening):
     record = words(_open("Track record", record="live", list="S1"))
     assert "0 of 1" not in record and "below that range" not in record and "Against random portfolios" not in record and "only trading costs so far" in record
     assert "0 sessions since the purchase" in record and "Nothing yet: no price has moved since the purchase" in record
-    live = words(_open("Live test"))
-    assert " of 100</td>" not in live and "1.4% to 1.7% below zero" in live
-    assert "only trading costs so far" in words(_open("Surge portfolio")) and "only trading costs so far" in words(_open())
+    given = store(_open("Live test"))
+    for name in ("Surge", "S1"):
+        live = given["P"][name]["live"]
+        assert live["days"] == 0 and live["r"] < 0 and live["dr"] is None and "rank" not in live and "dd" not in live and not given["P"][name].get("band")
+    assert "only trading costs so far" in given["w"]["livesub"] and "only trading costs so far" in given["w"]["surge"][1]
+    assert given["w"]["live"] == "Surge has just been bought." and "Surge" not in given["w"]["h"][1]
 
 
 def test_the_score_rank_says_which_week_it_is_from():

@@ -11,6 +11,7 @@ from rs_stages import buy_list as b
 from rs_stages import climb
 from rs_stages.actions import action_for
 from rs_stages.screener import analyze_universe
+from tests.pages import store
 from tests.test_record import _Clock, standing_rows, words
 from tests.test_streamlit_navigation import ENTRYPOINT, _open
 
@@ -157,8 +158,8 @@ def test_the_page_before_the_first_purchase(monkeypatch):
     held, trades, track = b.begin()
     data = b.load() | {"first": first_list(), "holdings": held, "trades": trades, "track": track, "diary": None}
     monkeypatch.setattr(b, "load", lambda: data)
-    page = words(_open("BUY portfolio"))
-    assert "Starts at the close on 31 Dec 2026" in page and "Initial holdings: 20 stocks" in page and first_list().index[0] in page and "stocks are also in the Surge portfolio" in page and ">Main</span></h1>" not in page
+    mine = store(_open("BUY portfolio"))["P"]["BUY list"]
+    assert mine["live"] is None and not mine["hold"] and not mine["done"] and mine["past"]["how"]        # a backtest, and how its rule was chosen
 
 
 @pytest.fixture
@@ -174,8 +175,9 @@ def started(monkeypatch):
 
 
 def test_the_pages_once_it_has_begun(started):
-    page = words(_open("BUY portfolio"))
-    assert "Current holdings: 20 stocks" in page and "Closed trades: 1, win rate 100%" in page and ("Next check" in page or "last close is in" in page)
+    mine = store(_open("BUY portfolio"))["P"]["BUY list"]
+    how = " ".join(mine["how"])
+    assert len(mine["hold"]) == 20 and len(mine["done"]) == 1 and mine["done"][0][3] > 0 and ("Next check" in how or "last close is in" in how)
     at = AppTest.from_file(ENTRYPOINT, default_timeout=30)
     at.query_params["view"], at.query_params["list"] = "Track record", "BUY list"
     at.run()
