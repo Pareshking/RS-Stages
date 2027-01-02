@@ -29,7 +29,7 @@ Lists, who can be bought, starting weeks, benchmark and dead stocks are those of
 
 | Quantpedia | Strategy | Setting |
 |---|---|---|
-| 0144 | Trend following | Buy a close at or above every earlier close; sell below the highest close since bought less 10 average true ranges (45 sessions). All such stocks, equal weight, checked daily |
+| 0144 | Trend following | Buy a close at or above every earlier close; sell below the highest close since bought less 10 average true ranges (45 sessions). All such stocks, equal weight but at most 5% each, checked daily |
 | 0136 | Residual momentum | Top tenth by the 12-month return the market does not explain, latest month left out, over its swings; 36-month regression on the list's average (their three factors are not kept up to date for India); monthly |
 | 0077 | Low beta | Lowest tenth by one-year beta; monthly, without their borrowing |
 | 0125 | 12-month cycle | Top tenth by the return of the same calendar month a year ago; monthly |
